@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
+import '../widgets/page_header_bar.dart';
 
 class IosLogsScreen extends StatefulWidget {
   const IosLogsScreen({super.key, this.openSocket = WebSocketChannel.connect});
@@ -117,39 +119,65 @@ class _IosLogsScreenState extends State<IosLogsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final running = _socket != null;
+    final statusLabel = tr(!_online
+        ? 'iosCrashReportsOffline'
+        : _failed
+            ? 'iosLiveLogsFailed'
+            : running
+                ? (_receiving ? 'streaming' : 'iosLiveLogsConnecting')
+                : 'stopped');
+    final statusColor = !_online
+        ? theme.colorScheme.onSurfaceVariant
+        : _failed
+            ? semantic.danger
+            : running
+                ? (_receiving ? semantic.success : semantic.warning)
+                : theme.colorScheme.onSurfaceVariant;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListTile(
-          title: Text(tr('iosLiveLogs')),
-          subtitle: Text(tr(!_online
-              ? 'iosCrashReportsOffline'
-              : _failed
-                  ? 'iosLiveLogsFailed'
-                  : running
-                      ? (_receiving ? 'streaming' : 'iosLiveLogsConnecting')
-                      : 'stopped')),
-          trailing: Wrap(
-            spacing: 8,
+        PageHeaderBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              TextButton(
-                onPressed: () => setState(() {
-                  _tail.clear();
-                  _visible = const [];
-                }),
-                child: Text(tr('clear')),
+              Icon(Icons.article_outlined,
+                  size: 18, color: theme.colorScheme.primary),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                tr('iosLiveLogs'),
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
               ),
-              FilledButton(
-                onPressed: running
-                    ? () => setState(_close)
-                    : (_online ? _start : null),
-                child: Text(tr(running ? 'stop' : 'start')),
+              const SizedBox(width: AppSpacing.sm),
+              StatusPill(
+                label: statusLabel,
+                color: statusColor,
+                showDot: true,
               ),
             ],
           ),
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => setState(() {
+                _tail.clear();
+                _visible = const [];
+              }),
+              icon: const Icon(Icons.delete_outline, size: 15),
+              label: Text(tr('clear')),
+            ),
+            FilledButton.icon(
+              onPressed: running
+                  ? () => setState(_close)
+                  : (_online ? _start : null),
+              icon: Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
+              label: Text(tr(running ? 'stop' : 'start')),
+            ),
+          ],
         ),
-        const Divider(height: 1),
         Expanded(
           child: SelectionArea(
             child: ListView.builder(
@@ -157,10 +185,15 @@ class _IosLogsScreenState extends State<IosLogsScreen> {
               itemCount: _visible.length,
               itemBuilder: (context, index) => Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                 child: Text(
                   _visible[_visible.length - index - 1],
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  style: TextStyle(
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
+                    fontSize: 12,
+                    height: 1.45,
+                  ),
                 ),
               ),
             ),

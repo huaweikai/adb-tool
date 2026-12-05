@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:adb_tool/providers/locale_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../providers/emulator_image_provider.dart';
 import '../providers/emulator_instance_provider.dart';
@@ -18,6 +19,7 @@ import '../widgets/add_image_dialog.dart';
 import '../widgets/emulator_instance_card.dart';
 import '../widgets/create_instance_dialog.dart';
 import '../widgets/mirror_config_card.dart';
+import '../widgets/page_header_bar.dart';
 
 class EmulatorSettingsScreen extends StatefulWidget {
   const EmulatorSettingsScreen({super.key});
@@ -60,28 +62,49 @@ class _EmulatorSettingsScreenState extends State<EmulatorSettingsScreen> {
     final imageProvider = context.watch<EmulatorImageProvider>();
     final instanceProvider = context.watch<EmulatorInstanceProvider>();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr('emulatorSettings.title')),
-        centerTitle: false,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const MirrorConfigCard(),
-            const SizedBox(height: 16),
-            const EmulatorEngineCard(),
-            const SizedBox(height: 16),
-            const EmulatorJavaCard(),
-            const SizedBox(height: 24),
-            _buildInstanceSection(context, instanceProvider),
-            const SizedBox(height: 24),
-            _buildImageSection(context, imageProvider),
-          ],
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PageHeaderBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.smartphone, size: 18, color: theme.colorScheme.primary),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                tr('emulatorSettings.title'),
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              StatusPill(label: 'BETA', color: semantic.warning),
+            ],
+          ),
+          children: const [],
         ),
-      ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const MirrorConfigCard(),
+                const SizedBox(height: 16),
+                const EmulatorEngineCard(),
+                const SizedBox(height: 16),
+                const EmulatorJavaCard(),
+                const SizedBox(height: 24),
+                _buildInstanceSection(context, instanceProvider),
+                const SizedBox(height: 24),
+                _buildImageSection(context, imageProvider),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 

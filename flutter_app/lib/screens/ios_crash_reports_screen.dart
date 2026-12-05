@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../db/database.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../usecases/attach_crash_report.dart';
+import '../widgets/page_header_bar.dart';
 
 class IosCrashReportsScreen extends StatefulWidget {
   const IosCrashReportsScreen({super.key});
@@ -118,17 +120,32 @@ class _IosCrashReportsScreenState extends State<IosCrashReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final serial = _serial;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListTile(
-          title: Text(tr('iosCrashReports')),
-          trailing: IconButton(
-            tooltip: tr('retry'),
-            onPressed: serial == null || _busy ? null : _refresh,
-            icon: const Icon(Icons.refresh),
+        PageHeaderBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.bug_report_outlined,
+                  size: 18, color: theme.colorScheme.primary),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                tr('iosCrashReports'),
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
           ),
+          children: [
+            IconButton(
+              tooltip: tr('retry'),
+              onPressed: serial == null || _busy ? null : _refresh,
+              icon: const Icon(Icons.refresh, size: 18),
+            ),
+          ],
         ),
         if (_busy) const LinearProgressIndicator(),
         Expanded(
@@ -150,13 +167,21 @@ class _IosCrashReportsScreenState extends State<IosCrashReportsScreen> {
                     if (reports.isEmpty) {
                       return Center(child: Text(tr('iosCrashReportsEmpty')));
                     }
-                    return ListView.builder(
+                    return ListView.separated(
                       itemCount: reports.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
                       itemBuilder: (context, index) {
                         final name = reports[index];
                         return ListTile(
                           leading: const Icon(Icons.description_outlined),
-                          title: Text(name),
+                          title: Text(
+                            name,
+                            style: TextStyle(
+                              fontFamily: AppFontFamily.mono,
+                              fontFamilyFallback: AppFontFamily.monoFallback,
+                              fontSize: 12.5,
+                            ),
+                          ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:pro_image_editor/pro_image_editor.dart';
 import 'package:provider/provider.dart';
+import '../design/design_tokens.dart';
 import '../mixins/device_reconnect_mixin.dart';
 import '../services/api_client.dart';
 import '../i18n.dart';
@@ -14,6 +15,7 @@ import '../providers/device_provider.dart';
 import '../widgets/error_view.dart';
 import '../widgets/loading_view.dart';
 import '../widgets/editor_i18n.dart';
+import '../widgets/page_header_bar.dart';
 import '../widgets/screenshot_watermark.dart';
 
 class DeviceInfoScreen extends StatefulWidget {
@@ -209,62 +211,49 @@ class _DeviceInfoScreenState extends State<DeviceInfoScreen>
   }
 
   Widget _buildToolbar(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 250,
-            child: TextField(
-              onChanged: (v) {
-                _searchDebounce?.cancel();
-                _searchDebounce = Timer(const Duration(milliseconds: 200), () {
-                  if (mounted) setState(() => _searchQuery = v);
-                });
-              },
-              decoration: InputDecoration(
-                hintText: tr('searchProps'),
-                hintStyle: const TextStyle(fontSize: 12),
-                prefixIcon: const Icon(Icons.search, size: 18),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                border: const OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(6))),
-              ),
-              style: const TextStyle(fontSize: 12),
+    return PageHeaderBar(
+      children: [
+        SizedBox(
+          width: 260,
+          child: TextField(
+            onChanged: (v) {
+              _searchDebounce?.cancel();
+              _searchDebounce = Timer(const Duration(milliseconds: 200), () {
+                if (mounted) setState(() => _searchQuery = v);
+              });
+            },
+            decoration: InputDecoration(
+              hintText: tr('searchProps'),
+              hintStyle: const TextStyle(fontSize: 12),
+              prefixIcon: const Icon(Icons.search, size: 18),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+              isDense: true,
             ),
+            style: const TextStyle(fontSize: 12),
           ),
-          const SizedBox(width: 8),
-          FilledButton.tonal(
-            onPressed: _takeScreenshot,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              textStyle: const TextStyle(fontSize: 12),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.screenshot, size: 16),
-                const SizedBox(width: 4),
-                Text(tr('screenshot')),
-              ],
-            ),
+        ),
+        FilledButton.tonal(
+          onPressed: _takeScreenshot,
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            textStyle: const TextStyle(fontSize: 12),
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            icon: const Icon(Icons.refresh, size: 18),
-            onPressed: _loadInfo,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-            tooltip: tr('refresh'),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.screenshot, size: 16),
+              const SizedBox(width: 4),
+              Text(tr('screenshot')),
+            ],
           ),
-        ],
-      ),
+        ),
+        IconButton(
+          icon: const Icon(Icons.refresh, size: 18),
+          onPressed: _loadInfo,
+          tooltip: tr('refresh'),
+        ),
+      ],
     );
   }
 
@@ -275,8 +264,9 @@ class _DeviceInfoScreenState extends State<DeviceInfoScreen>
           child: Text(tr('noMatchingProps'),
               style: const TextStyle(color: Colors.grey)));
     }
-    return ListView.builder(
+    return ListView.separated(
       itemCount: filtered.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (ctx, i) {
         final entry = filtered.entries.elementAt(i);
         return _buildPropRow(context, entry.key, entry.value);
@@ -296,7 +286,7 @@ class _DeviceInfoScreenState extends State<DeviceInfoScreen>
         );
       },
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -305,9 +295,11 @@ class _DeviceInfoScreenState extends State<DeviceInfoScreen>
               child: Text(
                 key,
                 style: TextStyle(
-                    fontSize: 11,
-                    fontFamily: 'Menlo',
-                    color: theme.colorScheme.primary),
+                  fontSize: 11.5,
+                  fontFamily: AppFontFamily.mono,
+                  fontFamilyFallback: AppFontFamily.monoFallback,
+                  color: theme.colorScheme.primary,
+                ),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -315,7 +307,11 @@ class _DeviceInfoScreenState extends State<DeviceInfoScreen>
             Expanded(
               child: Text(
                 value,
-                style: const TextStyle(fontSize: 11, fontFamily: 'Menlo'),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontFamily: AppFontFamily.mono,
+                  fontFamilyFallback: AppFontFamily.monoFallback,
+                ),
               ),
             ),
             Icon(Icons.copy,

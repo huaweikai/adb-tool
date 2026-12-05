@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../design/design_tokens.dart';
 import '../services/api_client.dart';
 import '../i18n.dart';
 import '../providers/locale_provider.dart';
 import '../providers/device_provider.dart';
 import '../providers/test_config_provider.dart';
 import '../widgets/offline_guard.dart';
+import '../widgets/page_header_bar.dart';
 import 'adb_command_quick_actions.dart';
 
 class AdbCommandScreen extends StatefulWidget {
@@ -383,22 +385,10 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
                         style: theme.textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w600)),
                     const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      // Badge shows the device's stable identity
-                      // (ro.serialno). The actual adb-serial is
-                      // resolved internally by ApiClient and isn't
-                      // surfaced here — keeping the screen
-                      // address-agnostic.
-                      child: Text(
-                        _selectedSerial ?? '',
-                        style: const TextStyle(fontSize: 11),
-                      ),
+                    StatusPill(
+                      label: _selectedSerial ?? '',
+                      color: theme.colorScheme.primary,
+                      icon: Icons.usb,
                     ),
                     const Spacer(),
                     OutlinedButton.icon(
@@ -434,8 +424,11 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
                           contentPadding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 12),
                         ),
-                        style: const TextStyle(
-                            fontFamily: 'monospace', fontSize: 13),
+                        style: TextStyle(
+                          fontFamily: AppFontFamily.mono,
+                          fontFamilyFallback: AppFontFamily.monoFallback,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -502,11 +495,12 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
         ),
       );
     }
+    final semantic = AppSemanticColors.of(context);
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border.all(color: theme.dividerColor),
-        borderRadius: BorderRadius.circular(8),
+        color: semantic.surfaceElevated,
+        border: Border.all(color: semantic.borderSubtle),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -600,12 +594,13 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
   }
 
   Widget _buildOutputPanel(ThemeData theme) {
+    final semantic = AppSemanticColors.of(context);
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border.all(color: theme.dividerColor),
-        borderRadius: BorderRadius.circular(8),
+        color: semantic.surfaceElevated,
+        border: Border.all(color: semantic.borderSubtle),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: _records.isEmpty
           ? Center(
@@ -624,7 +619,8 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
   }
 
   Widget _buildRecord(ThemeData theme, _CommandRecord record) {
-    final color = record.ok ? Colors.green : theme.colorScheme.error;
+    final semantic = AppSemanticColors.of(context);
+    final color = record.ok ? semantic.success : semantic.danger;
     final content = record.output.isNotEmpty
         ? record.output
         : record.error.isNotEmpty
@@ -640,9 +636,15 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
                 size: 16, color: color),
             const SizedBox(width: 6),
             Expanded(
-              child: Text('adb -s ${_selectedSerial ?? "?"} ${record.command}',
-                  style:
-                      const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+              child: Text(
+                'adb -s ${_selectedSerial ?? "?"} ${record.command}',
+                style: TextStyle(
+                  fontFamily: AppFontFamily.mono,
+                  fontFamilyFallback: AppFontFamily.monoFallback,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
             ),
             Text(_formatTime(record.time),
                 style: TextStyle(
@@ -653,12 +655,11 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
         SelectableText(
           content,
           style: TextStyle(
-            fontFamily: 'monospace',
+            fontFamily: AppFontFamily.mono,
+            fontFamilyFallback: AppFontFamily.monoFallback,
             fontSize: 12,
-            height: 1.35,
-            color: record.ok
-                ? theme.colorScheme.onSurface
-                : theme.colorScheme.error,
+            height: 1.4,
+            color: record.ok ? theme.colorScheme.onSurface : semantic.danger,
           ),
         ),
         if (!record.ok &&
@@ -668,10 +669,11 @@ class _AdbCommandScreenState extends State<AdbCommandScreen> {
           SelectableText(
             record.error,
             style: TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 11,
-              height: 1.35,
-              color: theme.colorScheme.error.withAlpha(190),
+              fontFamily: AppFontFamily.mono,
+              fontFamilyFallback: AppFontFamily.monoFallback,
+              fontSize: 11.5,
+              height: 1.4,
+              color: semantic.danger.withValues(alpha: 0.85),
             ),
           ),
         ],

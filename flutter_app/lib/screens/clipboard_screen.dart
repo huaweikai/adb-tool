@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../design/design_tokens.dart';
 import '../mixins/device_reconnect_mixin.dart';
 import '../db/database.dart';
 import '../models/device.dart';
@@ -524,12 +525,16 @@ class _ClipboardScreenState extends State<ClipboardScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 52,
-              child: Text(timeStr,
-                  style: TextStyle(
-                      fontSize: 10,
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontFamily: 'Menlo')),
+              width: 56,
+              child: Text(
+                timeStr,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontFamily: AppFontFamily.mono,
+                  fontFamilyFallback: AppFontFamily.monoFallback,
+                ),
+              ),
             ),
             const SizedBox(width: 8),
             Expanded(
