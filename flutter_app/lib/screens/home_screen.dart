@@ -963,18 +963,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Tooltip(
       message: tooltip,
       preferBelow: false,
-      child: Material(
-        color:
-            isActive ? theme.colorScheme.primaryContainer : Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Icon(icon,
-                size: 20,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Material(
+          color: isActive
+              ? theme.colorScheme.primary.withValues(alpha: 0.14)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Icon(
+                icon,
+                size: 19,
                 color: isActive
                     ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant),
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ),
       ),
@@ -1154,23 +1162,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             badge: 'Go',
             onTap: _openBackendLogs,
           ),
+          const SizedBox(height: AppSpacing.sm),
         ],
       ),
     );
   }
 
   Widget _buildHeader(ThemeData theme) {
+    final isDark = theme.brightness == Brightness.dark;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+      padding: const EdgeInsets.fromLTRB(12, 12, 10, 10),
       child: Row(
         children: [
-          Icon(Icons.adb, size: 20, color: theme.colorScheme.primary),
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(
+                color: theme.colorScheme.primary.withValues(alpha: 0.3),
+              ),
+            ),
+            child: Icon(Icons.adb, size: 16, color: theme.colorScheme.primary),
+          ),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
               'ADB Tool',
-              style: theme.textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w600),
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+              ),
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
             ),
@@ -1181,38 +1204,55 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               borderRadius: BorderRadius.circular(AppRadius.sm),
               onTap: () => context.read<ThemeProvider>().toggle(),
               child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Icon(Icons.brightness_6, size: 16,
-                    color: theme.colorScheme.onSurfaceVariant),
+                padding: const EdgeInsets.all(5),
+                child: Icon(
+                  isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  size: 16,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ),
-          const SizedBox(width: 4),
-          GestureDetector(
-            onTap: () => context.read<LocaleProvider>().toggle(),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                border: Border.all(color: theme.dividerColor),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Text(
+          const SizedBox(width: 2),
+          Tooltip(
+            message: 'EN / 中文',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              onTap: () => context.read<LocaleProvider>().toggle(),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.6),
+                  border: Border.all(color: theme.dividerColor),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                child: Text(
                   context.read<LocaleProvider>().currentLang == 'zh'
                       ? 'EN'
                       : '文',
-                  style: const TextStyle(fontSize: AppFontSize.sm)),
+                  style: TextStyle(
+                    fontSize: AppFontSize.sm,
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           Tooltip(
             message: tr('collapseSidebar'),
             child: InkWell(
               borderRadius: BorderRadius.circular(AppRadius.sm),
               onTap: _toggleSidebarCollapsed,
               child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Icon(Icons.chevron_left,
-                    size: 18, color: theme.colorScheme.onSurfaceVariant),
+                padding: const EdgeInsets.all(5),
+                child: Icon(
+                  Icons.chevron_left,
+                  size: 17,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ),
@@ -1368,64 +1408,103 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required VoidCallback onTap,
   }) {
     final isActive = _activeKey == keyName;
-    return Material(
-      color: isActive ? theme.colorScheme.primaryContainer : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              Icon(icon,
+    final semantic = AppSemanticColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
+      child: Material(
+        color: isActive
+            ? theme.colorScheme.primary.withValues(alpha: 0.13)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            decoration: isActive
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    border: Border.all(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.25),
+                    ),
+                  )
+                : null,
+            child: Row(
+              children: [
+                AnimatedContainer(
+                  duration: AppDuration.fast,
+                  width: 3,
+                  height: isActive ? 14 : 0,
+                  margin: const EdgeInsets.only(right: 7),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary,
+                    borderRadius: BorderRadius.circular(AppRadius.full),
+                  ),
+                ),
+                Icon(
+                  icon,
                   size: 16,
                   color: isActive
                       ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
-                    color: isActive
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.onSurface,
-                  ),
-                  overflow: TextOverflow.ellipsis,
+                      : theme.colorScheme.onSurfaceVariant,
                 ),
-              ),
-              if (extraBadge != null) ...[
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: AppFontSize.body,
+                      fontWeight:
+                          isActive ? FontWeight.w600 : FontWeight.w500,
+                      color: isActive
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (extraBadge != null) ...[
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: semantic.warning.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(AppRadius.xs),
+                      border: Border.all(
+                        color: semantic.warning.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Text(
+                      extraBadge,
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.4,
+                        color: semantic.warning,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                   decoration: BoxDecoration(
-                    // Amber so it pops against the primary-tinted 'Android'
-                    // chip and reads as "in-progress" rather than "stable".
-                    color: Colors.amber.shade700,
-                    borderRadius: BorderRadius.circular(4),
+                    color: theme.colorScheme.surfaceContainerHighest
+                        .withValues(alpha: 0.75),
+                    borderRadius: BorderRadius.circular(AppRadius.xs),
                   ),
                   child: Text(
-                    extraBadge,
-                    style: const TextStyle(
+                    badge,
+                    style: TextStyle(
                       fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.4,
-                      color: Colors.black87,
+                      fontWeight: FontWeight.w500,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
               ],
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primary.withAlpha(30),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(badge, style: const TextStyle(fontSize: 9)),
-              ),
-            ],
+            ),
           ),
         ),
       ),

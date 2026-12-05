@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../models/device.dart';
 import '../models/mock_rule.dart';
@@ -34,10 +35,14 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   ProxySession? _selectedSession;
   String _searchFilter = '';
   bool _onlyMocked = false;
+  bool _hideTunnels = false;
+  double _listPaneWidth = 420.0;
+  bool _draggingSplit = false;
 
   List<MockRule> _rules = [];
   String _currentDeviceProxy = '';
   String? _selectedIp;
+  ProxyCaInfo? _activeCaInfo;
 
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSub;
@@ -54,6 +59,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       _loadRules();
       _loadSessions();
       _checkDeviceProxy();
+      _loadActiveCaInfo();
     });
 
     // Poll status and sessions every 3 seconds as fallback
@@ -172,6 +178,13 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } finally {
       if (mounted && !silent) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _loadActiveCaInfo() async {
+    try {
+      final info = await _api.getProxyCaInfo();
+      if (mounted) setState(() => _activeCaInfo = info);
+    } catch (_) {}
   }
 
   Future<void> _loadRules() async {
@@ -829,6 +842,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         },
       ),
     );
+    await _loadActiveCaInfo();
   }
 
   void _openRulesManager() {
@@ -1252,6 +1266,91 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     });
   }
 
+  String _buildCurlCommand(ProxySession session) {
+    final buf = StringBuffer("curl -X ${session.method} '${session.url.replaceAll("'", "'\\''")}'");
+    session.requestHeaders.forEach((k, v) {
+      final lower = k.toLowerCase();
+      if (lower == 'host' || lower == 'content-length') return;
+      final escaped = v.replaceAll("'", "'\\''");
+      buf.write(" \\\n  -H '$k: $escaped'");
+    });
+    if (session.requestBody.isNotEmpty) {
+      final escapedBody = session.requestBody.replaceAll("'", "'\\''");
+      buf.write(" \\\n  --data-raw '$escapedBody'");
+    }
+    return buf.toString();
+  }
+
+  Widget _buildHighlightedBody(BuildContext context, String raw) {
+    final text = _formatJsonString(raw);
+    final baseStyle = TextStyle(
+      fontFamily: AppFontFamily.mono,
+      fontFamilyFallback: AppFontFamily.monoFallback,
+      fontSize: 12,
+      height: 1.45,
+      color: Theme.of(context).colorScheme.onSurface,
+    );
+    if (text.isEmpty) {
+      return SelectableText(
+        '(Empty Body)',
+        style: baseStyle.copyWith(color: Theme.of(context).hintColor),
+      );
+    }
+
+    // Only syntax-highlight reasonably sized JSON strings to keep UI snappy
+    final trimmed = text.trimLeft();
+    if (_prettyJson &&
+        text.length <= 64 * 1024 &&
+        (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+      final semantic = AppSemanticColors.of(context);
+      final tokenRegex = RegExp(
+        r'("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)',
+      );
+      final spans = <TextSpan>[];
+      int lastEnd = 0;
+      for (final match in tokenRegex.allMatches(text)) {
+        if (match.start > lastEnd) {
+          spans.add(TextSpan(text: text.substring(lastEnd, match.start)));
+        }
+        final strVal = match.group(1);
+        final colon = match.group(2);
+        final boolOrNull = match.group(3);
+        final numVal = match.group(4);
+        if (strVal != null) {
+          if (colon != null) {
+            spans.add(TextSpan(
+              text: strVal,
+              style: TextStyle(color: semantic.jsonKey, fontWeight: FontWeight.w500),
+            ));
+            spans.add(TextSpan(text: colon));
+          } else {
+            spans.add(TextSpan(
+              text: strVal,
+              style: TextStyle(color: semantic.jsonString),
+            ));
+          }
+        } else if (boolOrNull != null) {
+          spans.add(TextSpan(
+            text: boolOrNull,
+            style: TextStyle(color: semantic.jsonBool, fontWeight: FontWeight.w600),
+          ));
+        } else if (numVal != null) {
+          spans.add(TextSpan(
+            text: numVal,
+            style: TextStyle(color: semantic.jsonNumber),
+          ));
+        }
+        lastEnd = match.end;
+      }
+      if (lastEnd < text.length) {
+        spans.add(TextSpan(text: text.substring(lastEnd)));
+      }
+      return SelectableText.rich(TextSpan(style: baseStyle, children: spans));
+    }
+
+    return SelectableText(text, style: baseStyle);
+  }
+
   String _formatJsonString(String raw) {
     if (!_prettyJson) return raw;
     try {
@@ -1306,6 +1405,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
     final filteredSessions = _sessions.where((s) {
       if (_onlyMocked && !s.isMocked) return false;
+      if (_hideTunnels && s.method.toUpperCase() == 'CONNECT') return false;
       if (_searchFilter.isEmpty) return true;
       final q = _searchFilter.toLowerCase();
       return s.url.toLowerCase().contains(q) ||
@@ -1470,11 +1570,26 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     '${tr('networkProxy.mockRules')} (${_rules.where((r) => r.enabled).length})',
                   ),
                 ),
-                // CA Certificate guide button
+                // CA Certificate guide & manager button (shows active CA badge)
                 OutlinedButton.icon(
                   onPressed: _openCaDialog,
-                  icon: const Icon(Icons.security, size: 16),
-                  label: Text(tr('networkProxy.caGuide')),
+                  style: (_activeCaInfo?.isCustom ?? false)
+                      ? OutlinedButton.styleFrom(
+                          side: BorderSide(color: Colors.teal.withValues(alpha: 0.7)),
+                          foregroundColor: Colors.teal,
+                        )
+                      : null,
+                  icon: Icon(
+                    (_activeCaInfo?.isCustom ?? false)
+                        ? Icons.verified_user
+                        : Icons.security,
+                    size: 16,
+                  ),
+                  label: Text(
+                    (_activeCaInfo != null && _activeCaInfo!.isCustom)
+                        ? '${tr('networkProxy.caGuide')}: ${_activeCaInfo!.name}'
+                        : tr('networkProxy.caGuide'),
+                  ),
                 ),
                 // Clear sessions button
                 IconButton(
@@ -1526,7 +1641,18 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: Text(tr('networkProxy.hideTunnels')),
+                  selected: _hideTunnels,
+                  onSelected: (val) => setState(() => _hideTunnels = val),
+                  avatar: Icon(
+                    Icons.visibility_off_outlined,
+                    size: 14,
+                    color: _hideTunnels ? Colors.white : Colors.teal,
+                  ),
+                ),
+                const SizedBox(width: 8),
                 FilterChip(
                   label: Text(tr('networkProxy.mockedBadge')),
                   selected: _onlyMocked,
@@ -1549,13 +1675,13 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             ),
           ),
 
-          // Main Body: Split View (List on left, Inspector on right)
+          // Main Body: Split View (Resizable List on left, Inspector on right)
           Expanded(
             child: Row(
               children: [
                 // Session List
                 SizedBox(
-                  width: 420,
+                  width: _listPaneWidth,
                   child: filteredSessions.isEmpty
                       ? Center(
                           child: Padding(
@@ -1738,8 +1864,36 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         ),
                 ),
 
-                // Vertical Divider
-                const VerticalDivider(width: 1),
+                // Draggable Vertical Splitter
+                MouseRegion(
+                  cursor: SystemMouseCursors.resizeColumn,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onHorizontalDragStart: (_) =>
+                        setState(() => _draggingSplit = true),
+                    onHorizontalDragEnd: (_) =>
+                        setState(() => _draggingSplit = false),
+                    onHorizontalDragUpdate: (details) {
+                      setState(() {
+                        _listPaneWidth = (_listPaneWidth + details.delta.dx)
+                            .clamp(280.0, 680.0);
+                      });
+                    },
+                    child: Container(
+                      width: 6,
+                      alignment: Alignment.center,
+                      color: _draggingSplit
+                          ? theme.colorScheme.primary.withValues(alpha: 0.15)
+                          : Colors.transparent,
+                      child: Container(
+                        width: _draggingSplit ? 2 : 1,
+                        color: _draggingSplit
+                            ? theme.colorScheme.primary
+                            : theme.dividerColor,
+                      ),
+                    ),
+                  ),
+                ),
 
                 // Inspector Detail Panel
                 Expanded(
@@ -1814,6 +1968,21 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       );
                     },
                   ),
+                  if (session.method.toUpperCase() != 'CONNECT')
+                    IconButton(
+                      tooltip: tr('networkProxy.copyCurl'),
+                      icon: const Icon(Icons.terminal, size: 16),
+                      onPressed: () {
+                        Clipboard.setData(
+                          ClipboardData(text: _buildCurlCommand(session)),
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(tr('networkProxy.curlCopied')),
+                          ),
+                        );
+                      },
+                    ),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.purple.shade600,
@@ -1945,7 +2114,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   Widget _buildResponseTab(ProxySession session) {
-    final bodyText = _formatJsonString(session.responseBody);
     return SingleChildScrollView(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -2010,10 +2178,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 color: Theme.of(context).dividerColor.withValues(alpha: 0.3),
               ),
             ),
-            child: SelectableText(
-              bodyText.isNotEmpty ? bodyText : '(Empty Body)',
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            ),
+            child: _buildHighlightedBody(context, session.responseBody),
           ),
         ],
       ),
@@ -2022,7 +2187,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   Widget _buildRequestTab(ProxySession session, Uri? uri) {
     final queryParams = uri?.queryParameters ?? {};
-    final bodyText = _formatJsonString(session.requestBody);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(14),
@@ -2088,10 +2252,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   color: Theme.of(context).dividerColor.withValues(alpha: 0.3),
                 ),
               ),
-              child: SelectableText(
-                bodyText,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              ),
+              child: _buildHighlightedBody(context, session.requestBody),
             ),
           ],
         ],
