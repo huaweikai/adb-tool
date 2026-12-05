@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../db/database.dart';
 import '../db/dao/saved_devices_dao.dart';
+import '../design/design_tokens.dart';
 import '../services/drop_target.dart';
 import '../models/device.dart';
 import '../models/file_item.dart';
@@ -998,11 +999,13 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
           .capabilitiesFor(currentSerial)
           .contains(DeviceCapability.screenshot),
     );
+    final semantic = AppSemanticColors.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.lg, vertical: 10),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+        color: semantic.surfaceElevated,
+        border: Border(bottom: BorderSide(color: semantic.borderSubtle)),
       ),
       child: Row(
         children: [
@@ -1041,7 +1044,8 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
                     if (i > 0)
                       const Icon(Icons.chevron_right,
                           size: 14, color: Colors.grey),
-                    GestureDetector(
+                    InkWell(
+                      borderRadius: BorderRadius.circular(AppRadius.xs),
                       onTap: !isTransferring && i < parts.length - 1
                           ? () {
                               final path =
@@ -1049,17 +1053,22 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
                               _navigateTo(path);
                             }
                           : null,
-                      child: Text(
-                        parts[i],
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontFamily: 'Menlo',
-                          fontWeight: i == parts.length - 1
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                          color: i == parts.length - 1
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.onSurfaceVariant,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 2),
+                        child: Text(
+                          parts[i],
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback,
+                            fontWeight: i == parts.length - 1
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                            color: i == parts.length - 1
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),
@@ -1149,8 +1158,14 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
               border: Border.all(color: Theme.of(context).dividerColor),
               borderRadius: BorderRadius.circular(4),
             ),
-            child: Text(label,
-                style: const TextStyle(fontSize: 11, fontFamily: 'Menlo')),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontFamily: AppFontFamily.mono,
+                fontFamilyFallback: AppFontFamily.monoFallback,
+              ),
+            ),
           ),
         ),
       ),
@@ -1266,7 +1281,11 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
               Expanded(
                 child: Text(
                   file.name,
-                  style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1275,8 +1294,9 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
                 child: Text(
                   file.modified,
                   style: TextStyle(
-                    fontSize: 10,
-                    fontFamily: 'Menlo',
+                    fontSize: 10.5,
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -1395,7 +1415,11 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
                 const SizedBox(height: 4),
                 Text(
                   file.name,
-                  style: const TextStyle(fontSize: 11, fontFamily: 'Menlo'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
+                  ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -1629,7 +1653,11 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
               Expanded(
                 child: Text(
                   _contentPath,
-                  style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1641,8 +1669,12 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
             padding: const EdgeInsets.all(16),
             child: SelectableText(
               _fileContent!,
-              style: const TextStyle(
-                  fontFamily: 'Menlo', fontSize: 11, height: 1.5),
+              style: TextStyle(
+                fontFamily: AppFontFamily.mono,
+                fontFamilyFallback: AppFontFamily.monoFallback,
+                fontSize: 11.5,
+                height: 1.5,
+              ),
             ),
           ),
         ),

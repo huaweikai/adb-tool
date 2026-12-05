@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../design/design_tokens.dart';
 import '../../i18n.dart';
 import '../../models/device.dart';
 import '../../providers/locale_provider.dart';
@@ -734,7 +735,11 @@ class _LogRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const mono = TextStyle(fontFamily: 'Menlo', height: 1.5);
+    final mono = TextStyle(
+      fontFamily: AppFontFamily.mono,
+      fontFamilyFallback: AppFontFamily.monoFallback,
+      height: 1.5,
+    );
     final entry = line.entry;
     final highlightRule = HighlightRules.match(highlightRules, entry, tr);
     final highlightColor = highlightRule?.color;

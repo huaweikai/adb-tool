@@ -5,10 +5,11 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../design/design_tokens.dart';
 import '../i18n.dart';
-import '../models/device.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
+import '../widgets/page_header_bar.dart';
 
 class IosPcapScreen extends StatefulWidget {
   const IosPcapScreen({super.key});
@@ -171,12 +172,13 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
         ? _status!.filePath.split(RegExp(r'[/\\]')).last
         : 'capture.pcapng';
 
+    final api = context.read<ApiClient>();
     final location = await getSaveLocation(suggestedName: defaultName);
-    if (location == null) return;
+    if (location == null || !mounted) return;
 
     setState(() => _busy = true);
     try {
-      final bytes = await context.read<ApiClient>().downloadIosPcap(
+      final bytes = await api.downloadIosPcap(
             serial,
             path: _status?.filePath,
           );
@@ -245,33 +247,68 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
         .firstOrNull;
     final isWifi = currentDevice?.transport == 'wifi';
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr('iosPcapTitle')),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: tr('refresh'),
-            onPressed: _busy ? null : () => _fetchStatus(serial),
+    final semantic = AppSemanticColors.of(context);
+    final statusColor = isCapturing
+        ? semantic.success
+        : (_status?.status == 'stopped'
+            ? semantic.warning
+            : theme.colorScheme.onSurfaceVariant);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PageHeaderBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.network_check_outlined,
+                  size: 18, color: theme.colorScheme.primary),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                tr('iosPcapTitle'),
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              StatusPill(
+                label: isCapturing
+                    ? tr('iosPcapStatusCapturing')
+                    : (_status?.status == 'stopped'
+                        ? tr('iosPcapStatusStopped')
+                        : tr('iosPcapStatusIdle')),
+                color: statusColor,
+                showDot: true,
+              ),
+            ],
           ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
+          children: [
+            IconButton(
+              icon: const Icon(Icons.refresh, size: 18),
+              tooltip: tr('refresh'),
+              onPressed: _busy ? null : () => _fetchStatus(serial),
+            ),
+          ],
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
           if (isWifi) ...[
             Container(
               margin: const EdgeInsets.only(bottom: 16),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: Colors.amber.shade50,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.amber.shade400),
+                color: semantic.warning.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(
+                  color: semantic.warning.withValues(alpha: 0.45),
+                ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: Colors.amber.shade900, size: 22),
+                  Icon(Icons.warning_amber_rounded,
+                      color: semantic.warning, size: 22),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -281,7 +318,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           tr('iosPcapWifiWarningTitle'),
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: Colors.amber.shade900,
+                            color: semantic.warning,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -289,7 +326,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           tr('iosPcapWifiWarningBody'),
                           style: TextStyle(
                             fontSize: 13,
-                            color: Colors.amber.shade900,
+                            color: theme.colorScheme.onSurface,
                             height: 1.4,
                           ),
                         ),
@@ -305,14 +342,16 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
               margin: const EdgeInsets.only(bottom: 16),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: Colors.red.shade50,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.red.shade300),
+                color: semantic.danger.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(
+                  color: semantic.danger.withValues(alpha: 0.45),
+                ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.error_outline, color: Colors.red.shade700, size: 22),
+                  Icon(Icons.error_outline, color: semantic.danger, size: 22),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -322,7 +361,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           tr('iosPcapErrorBanner'),
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: Colors.red.shade900,
+                            color: semantic.danger,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -330,9 +369,10 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           _status!.error!,
                           style: TextStyle(
                             fontSize: 12,
-                            fontFamily: 'monospace',
-                            color: Colors.red.shade800,
-                            height: 1.3,
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback,
+                            color: theme.colorScheme.onSurface,
+                            height: 1.35,
                           ),
                         ),
                       ],
@@ -344,13 +384,12 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
           ],
           // 1. Capture Dashboard Card
           Card(
-            elevation: 2,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               side: BorderSide(
                 color: isCapturing
-                    ? Colors.green.withOpacity(0.5)
-                    : theme.dividerColor.withOpacity(0.2),
+                    ? semantic.success.withValues(alpha: 0.55)
+                    : semantic.borderSubtle,
                 width: isCapturing ? 1.5 : 1,
               ),
             ),
@@ -361,56 +400,23 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: isCapturing
-                              ? Colors.green.withOpacity(0.15)
-                              : (_status?.status == 'stopped'
-                                  ? Colors.orange.withOpacity(0.15)
-                                  : theme.colorScheme.surfaceVariant),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isCapturing
-                                    ? Colors.green
-                                    : (_status?.status == 'stopped'
-                                        ? Colors.orange
-                                        : Colors.grey),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              isCapturing
-                                  ? tr('iosPcapStatusCapturing')
-                                  : (_status?.status == 'stopped'
-                                      ? tr('iosPcapStatusStopped')
-                                      : tr('iosPcapStatusIdle')),
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: isCapturing
-                                    ? Colors.green.shade700
-                                    : (_status?.status == 'stopped'
-                                        ? Colors.orange.shade800
-                                        : null),
-                              ),
-                            ),
-                          ],
-                        ),
+                      StatusPill(
+                        label: isCapturing
+                            ? tr('iosPcapStatusCapturing')
+                            : (_status?.status == 'stopped'
+                                ? tr('iosPcapStatusStopped')
+                                : tr('iosPcapStatusIdle')),
+                        color: statusColor,
+                        showDot: true,
                       ),
                       const Spacer(),
                       if (_status?.startTime.isNotEmpty ?? false)
                         Text(
                           _status!.startTime.split('.').first.replaceFirst('T', ' '),
-                          style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontFamily: AppFontFamily.mono,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
                     ],
                   ),
@@ -579,10 +585,10 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
           // 3. Informational Highlights
           Card(
             elevation: 0,
-            color: theme.colorScheme.surfaceVariant.withOpacity(0.4),
+            color: semantic.surfaceSubtle,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: theme.dividerColor.withOpacity(0.1)),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+              side: BorderSide(color: semantic.borderSubtle),
             ),
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -612,6 +618,8 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
           ),
         ],
       ),
+        ),
+      ],
     );
   }
 }
@@ -635,9 +643,9 @@ class _StatBox extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withOpacity(0.2)),
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -646,7 +654,12 @@ class _StatBox extends StatelessWidget {
             children: [
               Icon(icon, size: 16, color: color),
               const SizedBox(width: 6),
-              Text(title, style: theme.textTheme.labelMedium?.copyWith(color: Colors.grey.shade700)),
+              Text(
+                title,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),

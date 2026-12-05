@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../design/design_tokens.dart';
 import '../services/api_client.dart';
 import '../i18n.dart';
 import '../providers/device_provider.dart' show DeviceScreenActiveScope;
 import '../providers/locale_provider.dart';
+import '../widgets/page_header_bar.dart';
 
 class BackendLogEntry {
   final String time;
@@ -165,35 +167,36 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
 
   Widget _buildServerStatus(BuildContext context) {
     final theme = Theme.of(context);
-    final color = _serverOnline ? Colors.green : Colors.red;
+    final semantic = AppSemanticColors.of(context);
+    final color = _serverOnline ? semantic.success : semantic.danger;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 8),
       decoration: BoxDecoration(
-        color: color.withAlpha(20),
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+        color: color.withValues(alpha: 0.09),
+        border: Border(bottom: BorderSide(color: semantic.borderSubtle)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                _serverOnline ? Icons.check_circle : Icons.error,
-                size: 14,
+              StatusPill(
+                label: _serverOnline ? 'ONLINE' : 'OFFLINE',
                 color: color,
+                showDot: true,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
                   _serverInfo.isEmpty
                       ? tr('backendServerChecking')
                       : _serverInfo,
                   style: TextStyle(
-                    fontSize: 11,
-                    color: _serverOnline
-                        ? Colors.green.shade700
-                        : Colors.red.shade700,
+                    fontSize: AppFontSize.md,
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
+                    color: color,
                   ),
                 ),
               ),
@@ -203,7 +206,7 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
           Text(
             tr('backendLogsContextHint'),
             style: TextStyle(
-              fontSize: 10,
+              fontSize: AppFontSize.sm,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
@@ -213,94 +216,66 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
   }
 
   Widget _buildToolbar(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Row(
-        children: [
-          FilledButton.tonal(
-            onPressed: _fetch,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              textStyle: const TextStyle(fontSize: 12),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.refresh, size: 16),
-                const SizedBox(width: 4),
-                Text(tr('refresh')),
-              ],
-            ),
+    final semantic = AppSemanticColors.of(context);
+    return PageHeaderBar(
+      children: [
+        FilledButton.tonal(
+          onPressed: _fetch,
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            textStyle: const TextStyle(fontSize: 12),
           ),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 200,
-            child: TextField(
-              controller: _filterCtrl,
-              onChanged: (v) {
-                // Debounce — the previous per-keystroke setState
-                // re-filtered the whole log list on every tap.
-                _filterDebounce?.cancel();
-                _filterDebounce = Timer(const Duration(milliseconds: 200), () {
-                  if (mounted) setState(() => _filterQuery = v);
-                });
-              },
-              decoration: InputDecoration(
-                hintText: tr('filterCommand'),
-                hintStyle: const TextStyle(fontSize: 11),
-                prefixIcon: const Icon(Icons.search, size: 16),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                border: const OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(6))),
-                isDense: true,
-              ),
-              style: const TextStyle(fontSize: 12),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Row(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                height: 24,
-                width: 24,
-                child: Checkbox(
-                  value: _showErrorsOnly,
-                  onChanged: (v) =>
-                      setState(() => _showErrorsOnly = v ?? false),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
+              const Icon(Icons.refresh, size: 16),
               const SizedBox(width: 4),
-              Text(tr('errorsOnly'),
-                  style: TextStyle(fontSize: 11, color: Colors.red.shade300)),
+              Text(tr('refresh')),
             ],
           ),
-          const Spacer(),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                height: 24,
-                width: 24,
-                child: Checkbox(
-                  value: _autoScroll,
-                  onChanged: (v) => setState(() => _autoScroll = v ?? true),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(tr('autoScroll'), style: const TextStyle(fontSize: 11)),
-            ],
+        ),
+        SizedBox(
+          width: 220,
+          child: TextField(
+            controller: _filterCtrl,
+            onChanged: (v) {
+              _filterDebounce?.cancel();
+              _filterDebounce = Timer(const Duration(milliseconds: 200), () {
+                if (mounted) setState(() => _filterQuery = v);
+              });
+            },
+            decoration: InputDecoration(
+              hintText: tr('filterCommand'),
+              hintStyle: const TextStyle(fontSize: 12),
+              prefixIcon: const Icon(Icons.search, size: 16),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              isDense: true,
+            ),
+            style: const TextStyle(fontSize: 12),
           ),
-        ],
-      ),
+        ),
+        FilterChip(
+          label: Text(tr('errorsOnly')),
+          selected: _showErrorsOnly,
+          onSelected: (v) => setState(() => _showErrorsOnly = v),
+          avatar: Icon(
+            Icons.error_outline,
+            size: 15,
+            color: semantic.danger,
+          ),
+        ),
+        FilterChip(
+          label: Text(tr('autoScroll')),
+          selected: _autoScroll,
+          onSelected: (v) => setState(() => _autoScroll = v),
+          avatar: Icon(
+            Icons.vertical_align_bottom,
+            size: 15,
+            color: semantic.info,
+          ),
+        ),
+      ],
     );
   }
 
@@ -343,37 +318,44 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 80,
+              width: 84,
               child: Text(entry.time,
                   style: TextStyle(
-                      fontSize: 10,
-                      fontFamily: 'Menlo',
+                      fontSize: 11,
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
                       color: theme.colorScheme.onSurfaceVariant)),
             ),
             SizedBox(
-              width: 50,
+              width: 54,
               child: Text(entry.elapsed,
                   style: TextStyle(
-                      fontSize: 10,
-                      fontFamily: 'Menlo',
+                      fontSize: 11,
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
                       color: entry.elapsed.startsWith('-')
-                          ? Colors.red
-                          : Colors.green.shade300)),
+                          ? AppSemanticColors.of(context).danger
+                          : AppSemanticColors.of(context).success)),
             ),
             if (entry.isError)
-              const SizedBox(
-                width: 40,
+              SizedBox(
+                width: 44,
                 child: Text('ERROR',
-                    style: TextStyle(fontSize: 9, color: Colors.red)),
+                    style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: AppSemanticColors.of(context).danger)),
               ),
             Expanded(
               child: Text(
                 entry.command,
                 style: TextStyle(
-                  fontSize: 11,
-                  fontFamily: 'Menlo',
-                  color:
-                      entry.isError ? Colors.red : theme.colorScheme.onSurface,
+                  fontSize: 11.5,
+                  fontFamily: AppFontFamily.mono,
+                  fontFamilyFallback: AppFontFamily.monoFallback,
+                  color: entry.isError
+                      ? AppSemanticColors.of(context).danger
+                      : theme.colorScheme.onSurface,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -404,12 +386,16 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
                 children: [
                   Row(children: [
                     Text(entry.time,
-                        style:
-                            const TextStyle(fontSize: 11, fontFamily: 'Menlo')),
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback)),
                     const Spacer(),
                     Text(entry.elapsed,
-                        style:
-                            const TextStyle(fontSize: 11, fontFamily: 'Menlo')),
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback)),
                     const SizedBox(width: 8),
                     IconButton(
                       icon: const Icon(Icons.close, size: 18),
@@ -432,7 +418,10 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
                     ),
                     child: SelectableText(
                       entry.command,
-                      style: const TextStyle(fontFamily: 'Menlo', fontSize: 11),
+                      style: TextStyle(
+                          fontFamily: AppFontFamily.mono,
+                          fontFamilyFallback: AppFontFamily.monoFallback,
+                          fontSize: 11.5),
                     ),
                   ),
                   if (entry.isError) ...[
@@ -453,10 +442,11 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
                         ),
                         child: SelectableText(
                           entry.err,
-                          style: const TextStyle(
-                              fontFamily: 'Menlo',
-                              fontSize: 11,
-                              color: Colors.red),
+                          style: TextStyle(
+                              fontFamily: AppFontFamily.mono,
+                              fontFamilyFallback: AppFontFamily.monoFallback,
+                              fontSize: 11.5,
+                              color: AppSemanticColors.of(ctx).danger),
                         ),
                       ),
                     ),
@@ -477,8 +467,10 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
                         child: SingleChildScrollView(
                           child: SelectableText(
                             entry.result,
-                            style: const TextStyle(
-                                fontFamily: 'Menlo', fontSize: 11),
+                            style: TextStyle(
+                                fontFamily: AppFontFamily.mono,
+                                fontFamilyFallback: AppFontFamily.monoFallback,
+                                fontSize: 11.5),
                           ),
                         ),
                       ),

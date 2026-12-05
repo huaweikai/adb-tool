@@ -129,6 +129,8 @@ ThemeData _buildDesktopTheme({required Brightness brightness}) {
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         elevation: 0,
+        backgroundColor: colorScheme.primary,
+        foregroundColor: colorScheme.onPrimary,
         shape: btnShape,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
@@ -143,6 +145,7 @@ ThemeData _buildDesktopTheme({required Brightness brightness}) {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
+        foregroundColor: colorScheme.onSurface,
         shape: btnShape,
         side: BorderSide(color: dividerColor),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -157,11 +160,31 @@ ThemeData _buildDesktopTheme({required Brightness brightness}) {
       ),
     ),
     chipTheme: ChipThemeData(
+      showCheckmark: false,
+      backgroundColor: isDark ? _darkSurfaceHigh : _lightCardBg,
+      selectedColor: colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.14),
+      checkmarkColor: colorScheme.primary,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
-      side: BorderSide(color: dividerColor),
-      labelStyle: const TextStyle(fontSize: 12),
+      side: WidgetStateBorderSide.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return BorderSide(
+            color: colorScheme.primary.withValues(alpha: 0.65),
+          );
+        }
+        return BorderSide(color: dividerColor);
+      }),
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: colorScheme.onSurface,
+      ),
+      secondaryLabelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: colorScheme.primary,
+      ),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,

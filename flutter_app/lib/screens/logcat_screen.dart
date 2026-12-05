@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_typeahead/flutter_typeahead.dart';
 import 'package:provider/provider.dart';
+import '../design/design_tokens.dart';
 import '../models/app_package.dart';
 import '../models/test_config.dart';
 import '../services/api_client.dart';
@@ -440,7 +441,6 @@ class _LogcatToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Selector<LogcatStateProvider, _ToolbarSnapshot>(
       selector: (_, p) {
         final s = p.stateFor(deviceSerial);
@@ -456,11 +456,13 @@ class _LogcatToolbar extends StatelessWidget {
         );
       },
       builder: (ctx, snap, _) {
+        final semantic = AppSemanticColors.of(ctx);
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg, vertical: 10),
           decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLow,
-            border: Border(bottom: BorderSide(color: theme.dividerColor)),
+            color: semantic.surfaceElevated,
+            border: Border(bottom: BorderSide(color: semantic.borderSubtle)),
           ),
           child: Wrap(
             spacing: 8,
@@ -1287,12 +1289,17 @@ class _PackageAutocompleteFieldState extends State<_PackageAutocompleteField> {
                         child: Text('PID:$pid',
                             style: TextStyle(
                                 fontSize: 10,
-                                color: Colors.green.shade300,
-                                fontFamily: 'Menlo')),
+                                color: AppSemanticColors.of(context).success,
+                                fontFamily: AppFontFamily.mono,
+                                fontFamilyFallback:
+                                    AppFontFamily.monoFallback)),
                       )
                     : null),
           ),
-          style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
+          style: TextStyle(
+              fontSize: 12,
+              fontFamily: AppFontFamily.mono,
+              fontFamilyFallback: AppFontFamily.monoFallback),
           onTap: _ensureLoaded,
         ),
         suggestionsCallback: _computeSuggestions,
@@ -1327,8 +1334,9 @@ class _PackageAutocompleteFieldState extends State<_PackageAutocompleteField> {
                 Text(
                   pkg.packageName,
                   style: TextStyle(
-                    fontSize: 10,
-                    fontFamily: 'Menlo',
+                    fontSize: 10.5,
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),

@@ -15,6 +15,7 @@ import '../models/mock_rule.dart';
 import '../models/proxy_session.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
+import '../widgets/page_header_bar.dart';
 
 class NetworkProxyScreen extends StatefulWidget {
   const NetworkProxyScreen({super.key});
@@ -1417,23 +1418,19 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       body: Column(
         children: [
           // Header Bar
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              border: Border(
-                bottom: BorderSide(
-                  color: theme.dividerColor.withValues(alpha: 0.4),
-                ),
+          PageHeaderBar(
+            children: [
+              // Live running status pill
+              StatusPill(
+                label: running
+                    ? tr('networkProxy.statusRunning')
+                    : tr('networkProxy.statusStopped'),
+                color: running
+                    ? AppSemanticColors.of(context).success
+                    : theme.colorScheme.onSurfaceVariant,
+                showDot: true,
               ),
-            ),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // Start / Stop Proxy Button
+              // Start / Stop Proxy Button
                 ElevatedButton.icon(
                   onPressed: _loading ? null : _toggleProxy,
                   style: ElevatedButton.styleFrom(
@@ -1599,7 +1596,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 ),
               ],
             ),
-          ),
 
           // Search / Filter Row
           Container(
@@ -1646,10 +1642,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   label: Text(tr('networkProxy.hideTunnels')),
                   selected: _hideTunnels,
                   onSelected: (val) => setState(() => _hideTunnels = val),
-                  avatar: Icon(
+                  avatar: const Icon(
                     Icons.visibility_off_outlined,
-                    size: 14,
-                    color: _hideTunnels ? Colors.white : Colors.teal,
+                    size: 15,
+                    color: Colors.teal,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1657,10 +1653,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   label: Text(tr('networkProxy.mockedBadge')),
                   selected: _onlyMocked,
                   onSelected: (val) => setState(() => _onlyMocked = val),
-                  avatar: Icon(
+                  avatar: const Icon(
                     Icons.auto_fix_high,
-                    size: 14,
-                    color: _onlyMocked ? Colors.white : Colors.purple,
+                    size: 15,
+                    color: Colors.purple,
                   ),
                 ),
                 const SizedBox(width: 12),

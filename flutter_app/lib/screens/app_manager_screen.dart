@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../design/design_tokens.dart';
 import '../services/drop_target.dart';
 import '../models/app_package.dart';
 import '../models/device.dart';
@@ -8,6 +9,7 @@ import '../widgets/loading_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/file_transfer.dart';
 import '../widgets/offline_guard.dart';
+import '../widgets/page_header_bar.dart';
 import '../providers/locale_provider.dart';
 import '../providers/device_provider.dart';
 import 'package:provider/provider.dart';
@@ -480,36 +482,44 @@ class _AppManagerScreenState extends State<AppManagerScreen>
   }
 
   Widget _buildToolbar(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 300,
-            child: TextField(
-              controller: _searchCtrl,
-              enabled: !_installing,
-              onChanged: _onSearch,
-              decoration: InputDecoration(
-                hintText: tr('searchHint'),
-                hintStyle: const TextStyle(fontSize: 12),
-                prefixIcon: const Icon(Icons.search, size: 18),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                border: const OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(6))),
-              ),
-              style: const TextStyle(fontSize: 12),
+    return PageHeaderBar(
+      children: [
+        SizedBox(
+          width: 300,
+          child: TextField(
+            controller: _searchCtrl,
+            enabled: !_installing,
+            onChanged: _onSearch,
+            decoration: InputDecoration(
+              hintText: tr('searchHint'),
+              hintStyle: const TextStyle(fontSize: 12),
+              prefixIcon: const Icon(Icons.search, size: 18),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+              isDense: true,
             ),
+            style: const TextStyle(fontSize: 12),
           ),
-          const SizedBox(width: 8),
+        ),
+        FilledButton.tonal(
+          onPressed: _installing ? null : _loadPackages,
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            textStyle: const TextStyle(fontSize: 12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.refresh, size: 16),
+              const SizedBox(width: 4),
+              Text(tr('refresh')),
+            ],
+          ),
+        ),
+        if (!(_selectedSerial != null &&
+            Device.isIosIdentity(_selectedSerial!)))
           FilledButton.tonal(
-            onPressed: _installing ? null : _loadPackages,
+            onPressed: (_refreshingIcons || _installing) ? null : _refreshIcons,
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               textStyle: const TextStyle(fontSize: 12),
@@ -517,38 +527,19 @@ class _AppManagerScreenState extends State<AppManagerScreen>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.refresh, size: 16),
+                _refreshingIcons
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.photo_library, size: 16),
                 const SizedBox(width: 4),
-                Text(tr('refresh')),
+                Text(tr('refreshIcons')),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          if (!(_selectedSerial != null &&
-              Device.isIosIdentity(_selectedSerial!)))
-            FilledButton.tonal(
-              onPressed: (_refreshingIcons || _installing) ? null : _refreshIcons,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                textStyle: const TextStyle(fontSize: 12),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _refreshingIcons
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.photo_library, size: 16),
-                  const SizedBox(width: 4),
-                  Text(tr('refreshIcons')),
-                ],
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 
@@ -558,14 +549,16 @@ class _AppManagerScreenState extends State<AppManagerScreen>
           child:
               Text(tr('noApps'), style: const TextStyle(color: Colors.grey)));
     }
-    return ListView.builder(
+    return ListView.separated(
       itemCount: _filteredPackages.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (ctx, i) => _buildPackageRow(context, _filteredPackages[i]),
     );
   }
 
   Widget _buildPackageRow(BuildContext context, AppPackage pkg) {
     final theme = Theme.of(context);
+    final apiBase = context.read<ApiClient>().baseUrl;
     final isIos =
         _selectedSerial != null && Device.isIosIdentity(_selectedSerial!);
     final iconEntry = _iconEntries.cast<Map<String, dynamic>?>().firstWhere(
@@ -576,14 +569,14 @@ class _AppManagerScreenState extends State<AppManagerScreen>
     return InkWell(
       onTap: _installing ? null : () => _showPackageDetail(context, pkg),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
         child: Row(
           children: [
             hasIcon
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(10),
                     child: Image.network(
-                      'http://localhost:9876${iconEntry['icon_url']}',
+                      '$apiBase${iconEntry['icon_url']}',
                       width: 36,
                       height: 36,
                       fit: BoxFit.cover,
@@ -599,15 +592,17 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                   Text(
                     pkg.shortName,
                     style: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w500),
+                        fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     pkg.packageName,
                     style: TextStyle(
-                        fontSize: 11,
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontFamily: 'Menlo'),
+                      fontSize: 11,
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
+                    ),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
