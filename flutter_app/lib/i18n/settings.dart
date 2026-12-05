@@ -38,8 +38,28 @@ const _locSettingsZh = <String, String>{
   'settings.about.build': '构建号',
   'settings.about.copyright': '© ADB Tool contributors',
   'settings.about.thirdParty': '第三方开源组件',
+  'settings.about.thirdPartySubtitle':
+      '本项目集成了以下开源工具、运行时与依赖库，完整声明见仓库根目录 THIRD_PARTY_NOTICES.md。',
+  'settings.about.viewAllLicenses': '查看完整许可证',
+  'settings.about.groupBundled': '内置工具与运行时',
+  'settings.about.groupGo': 'Go 后端依赖库',
+  'settings.about.groupFlutter': 'Flutter 桌面端依赖库',
+  'settings.about.adb':
+      'Google Android SDK Platform-Tools，用于 Android 设备调试、文件传输与端口转发。',
+  'settings.about.scrcpy':
+      'Genymobile 开源的投屏与无窗口录屏工具（Windows/macOS 发行包同时包含其依赖的 FFmpeg [LGPL-2.1+]、SDL3 [zlib] 与 libusb [LGPL-2.1+]）。',
   'settings.about.pymobiledevice3':
-      '由 doronz88 和项目贡献者维护，用于 iOS 真机通信和诊断。许可证为 GPL-3.0-or-later。',
+      '由 doronz88 和项目贡献者维护，用于 iOS 真机通信、日志、崩溃日志与 PCAP 抓包诊断。许可证为 GPL-3.0-or-later。',
+  'settings.about.cpython':
+      '用于随安装包运行 pymobiledevice3 的嵌入式 Python 运行时。',
+  'settings.about.sqlite':
+      '通过 drift / sqlite3_flutter_libs 提供的本地轻量关系型数据库引擎。',
+  'settings.about.goMitmproxy':
+      '用于 HTTP/HTTPS 中间人抓包、证书签发、流量过滤与 Mock 规则拦截。',
+  'settings.about.gorillaWebsocket':
+      '用于后端实时推送 logcat、抓包事件、iOS 日志与后端日志流。',
+  'settings.about.googleUuid': '用于生成任务、会话与抓包记录唯一标识。',
+  'settings.about.logrus': '用于后端结构化日志输出。',
 
   // ── Capture mixin / mirror page cross-screen prompts ─────────────
   'recording.scrcpyBusyMirrorTitle': '检测到 scrcpy 投屏正在运行',
@@ -90,8 +110,28 @@ const _locSettingsEn = <String, String>{
   'settings.about.build': 'Build',
   'settings.about.copyright': '© ADB Tool contributors',
   'settings.about.thirdParty': 'Third-party open source',
+  'settings.about.thirdPartySubtitle':
+      'Bundled tools, runtimes, and libraries used by ADB Tool. See THIRD_PARTY_NOTICES.md for full notices.',
+  'settings.about.viewAllLicenses': 'View Full Licenses',
+  'settings.about.groupBundled': 'Bundled Tools & Runtimes',
+  'settings.about.groupGo': 'Go Backend Libraries',
+  'settings.about.groupFlutter': 'Flutter Desktop Libraries',
+  'settings.about.adb':
+      'Google Android SDK Platform-Tools for Android debugging, file transfer, and port forwarding.',
+  'settings.about.scrcpy':
+      'Screen mirroring and windowless recording by Genymobile (bundled together with upstream FFmpeg [LGPL-2.1+], SDL3 [zlib], and libusb [LGPL-2.1+]).',
   'settings.about.pymobiledevice3':
-      'iOS device communication and diagnostics by doronz88 and contributors. Licensed under GPL-3.0-or-later.',
+      'iOS device communication, syslog, crash reports, and PCAP capture by doronz88 and contributors. Licensed under GPL-3.0-or-later.',
+  'settings.about.cpython':
+      'Embedded Python runtime bundled to execute pymobiledevice3.',
+  'settings.about.sqlite':
+      'Local embedded SQL database engine provided via drift and sqlite3_flutter_libs.',
+  'settings.about.goMitmproxy':
+      'HTTP/HTTPS MITM proxy engine powering packet capture, TLS interception, and mock rules.',
+  'settings.about.gorillaWebsocket':
+      'WebSocket transport for real-time logcat, proxy traffic, iOS syslog, and backend log streams.',
+  'settings.about.googleUuid': 'UUID generation for tasks, sessions, and capture records.',
+  'settings.about.logrus': 'Structured logging for the Go backend.',
 
   'recording.scrcpyBusyMirrorTitle': 'scrcpy mirror is running',
   'recording.scrcpyBusyMirrorBody':

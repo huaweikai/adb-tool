@@ -56,6 +56,8 @@ The project is built with a **Flutter desktop frontend, a Go backend, and an And
 - **Test Config**: Manage tested app profiles, common paths, test texts, deep links, Logcat filters, and reusable test flows/steps, with config copy support for quick adjustments.
 - **Test Session**: Create sessions that inherit the selected test config flows/steps, show the current test plan on the right panel, mark steps as passed or failed with notes, and collect timeline, screenshot/video/log attachments, issues, notes, reports, and historical sessions.
 - **Settings**: Provides a unified settings page with light/dark theme toggles, Chinese/English UI switching, screen recording storage path and recording mode configuration, and more.
+- **Packet Capture & Mock (BETA)**: Built-in cross-platform HTTP/HTTPS MITM proxy and Mock/Rewrite engine powered by `go-mitmproxy`, featuring live WebSocket streaming, JSON syntax highlighting, Copy as cURL, one-click USB `adb reverse` proxy setup, and multi-CA certificate import, rename, and hot-switching.
+- **iOS Diagnostics & Native PCAP**: Powered by bundled `pymobiledevice3`, supporting iOS device discovery, app/file browsing, live syslog streaming, crash report viewer/attachment, and USB native packet capture (`.pcapng` export and one-click Wireshark launch).
 - **Command palette**: Open the command palette with Cmd/Ctrl+K for keyboard shortcut navigation and global actions, improving operational efficiency.
 
 ## Architecture
@@ -214,11 +216,43 @@ Successful binary download endpoints are not wrapped in the JSON envelope, such 
 
 - [API response protocol and fields](api/README.md)
 - [Project architecture overview](PROJECT_OVERVIEW.md)
+- [Third-party open-source notices and licenses](THIRD_PARTY_NOTICES.md)
 
-## Third-party open source
+## Third-Party Open Source & Acknowledgements
 
-Desktop installers bundle `pymobiledevice3` and its Python runtime for iOS device communication and diagnostics. The CLI runs locally after installation. Windows still requires Apple Mobile Device Service to connect to an iPhone. [Project source](https://github.com/doronz88/pymobiledevice3) · [Windows requirements](https://doronz88.github.io/pymobiledevice3/installation/)
+ADB Tool is built with the help of the following third-party open-source libraries, bundled binaries, and runtimes. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the complete list of licenses, copyright holders, and indirect dependencies.
 
-In-app iOS device workflows are in development. [iOS integration plan](docs/DEVICE_BACKEND_PLAN.md)
+### Bundled Tools & Runtimes
 
-`pymobiledevice3` is maintained by doronz88 and contributors and is licensed under GPL-3.0-or-later. The installer includes `pymobiledevice3-source.zip` with related source code, license files, and build scripts for the bundled version. [Upstream license](https://github.com/doronz88/pymobiledevice3/blob/master/LICENSE)
+| Component | Purpose | License | Upstream |
+|---|---|---|---|
+| **Android SDK Platform-Tools (`adb`)** | Android device communication, file transfer, logcat, and shell | Apache-2.0 (Android SDK License for Google binary packages) | [Android Developers](https://developer.android.com/tools/releases/platform-tools) |
+| **scrcpy** (with FFmpeg / SDL3 / libusb) | Low-latency Android screen mirroring and headless recording | Apache-2.0 (FFmpeg / libusb: LGPL-2.1-or-later; SDL3: zlib) | [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) |
+| **pymobiledevice3** (with embedded Python runtime) | iOS device communication, live syslog, crash reports, and native PCAP | GPL-3.0-or-later (Python: PSF-2.0) | [doronz88/pymobiledevice3](https://github.com/doronz88/pymobiledevice3) |
+| **SQLite** (bundled via `sqlite3_flutter_libs`) | Local structured persistence | Public Domain | [sqlite.org](https://www.sqlite.org/) |
+
+> **iOS / GPL Distribution Note**: Desktop installers bundle the standalone `pymobiledevice3` CLI and Python runtime; Windows still requires Apple Mobile Device Service to connect to an iPhone ([Windows requirements](https://doronz88.github.io/pymobiledevice3/installation/)). `pymobiledevice3` is maintained by doronz88 and contributors under **GPL-3.0-or-later**. Installers include `pymobiledevice3-source.zip` with the matching source code, license files, and build scripts ([Upstream license](https://github.com/doronz88/pymobiledevice3/blob/master/LICENSE)).
+
+### Go Backend Dependencies (`backend/go.mod`)
+
+| Package | Purpose | License | Upstream |
+|---|---|---|---|
+| `go-mitmproxy` | HTTP/HTTPS MITM proxy & capture engine | MIT | [lqqyt2423/go-mitmproxy](https://github.com/lqqyt2423/go-mitmproxy) |
+| `gorilla/websocket` | WebSocket streaming for logcat, devices, and proxy sessions | BSD-2-Clause | [gorilla/websocket](https://github.com/gorilla/websocket) |
+| `google/uuid` | Session and rule UUID generation | BSD-3-Clause | [google/uuid](https://github.com/google/uuid) |
+| `sirupsen/logrus` | Proxy engine logging | MIT | [sirupsen/logrus](https://github.com/sirupsen/logrus) |
+
+### Flutter Desktop Dependencies (`flutter_app/pubspec.yaml`)
+
+| Package | Purpose | License | Upstream |
+|---|---|---|---|
+| **Flutter SDK** | Cross-platform desktop GUI framework | BSD-3-Clause | [flutter/flutter](https://github.com/flutter/flutter) |
+| `dio` | HTTP REST client | MIT | [cfug/dio](https://github.com/cfug/dio) |
+| `web_socket_channel` | WebSocket client channel | BSD-3-Clause | [dart-lang/web_socket_channel](https://github.com/dart-lang/web_socket_channel) |
+| `provider` / `get_it` | State management & dependency injection | MIT | [provider](https://github.com/rrousselGit/provider) · [get_it](https://github.com/fluttercommunity/get_it) |
+| `drift` / `sqlite3_flutter_libs` | Reactive SQLite ORM & native bindings | MIT | [simolus3/drift](https://github.com/simolus3/drift) |
+| `pro_image_editor` | Screenshot annotation & image editing | BSD-3-Clause | [hm21/pro_image_editor](https://github.com/hm21/pro_image_editor) |
+| `archive` | ZIP/TAR archive compression & extraction | MIT | [brendan-duncan/archive](https://github.com/brendan-duncan/archive) |
+| `flutter_staggered_grid_view` | Grid / masonry layouts | MIT | [letsar/flutter_staggered_grid_view](https://github.com/letsar/flutter_staggered_grid_view) |
+| `flutter_typeahead` | Autocomplete input suggestions | BSD-2-Clause | [AbdulRahmanAlHamali/flutter_type_ahead](https://github.com/AbdulRahmanAlHamali/flutter_type_ahead) |
+| `file_selector` / `shared_preferences` / `path_provider` / `url_launcher` / `cross_file` / `path` | Native file pickers, preferences, paths, and external links | BSD-3-Clause | [flutter/packages](https://github.com/flutter/packages) |

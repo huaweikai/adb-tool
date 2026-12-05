@@ -28,13 +28,24 @@ void main() {
         ChangeNotifierProvider(
             create: (_) => RecordingSettingsProvider(db: db)),
       ],
-      child: const MaterialApp(home: SettingsScreen()),
+      child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
     ));
 
     expect(find.text('Third-party open source'), findsOneWidget);
+    expect(find.text('View Full Licenses'), findsOneWidget);
     expect(find.text('pymobiledevice3'), findsOneWidget);
-    expect(find.textContaining('GPL-3.0-or-later'), findsOneWidget);
-    expect(tester.widget<Link>(find.byType(Link)).uri.toString(),
-        'https://github.com/doronz88/pymobiledevice3');
+    expect(find.text('scrcpy'), findsOneWidget);
+    expect(find.text('go-mitmproxy'), findsOneWidget);
+    expect(find.text('dio'), findsOneWidget);
+    expect(find.textContaining('GPL-3.0-or-later'), findsWidgets);
+
+    final linkUris = tester
+        .widgetList<Link>(find.byType(Link))
+        .map((link) => link.uri.toString())
+        .toList();
+    expect(linkUris, contains('https://github.com/doronz88/pymobiledevice3'));
+    expect(linkUris, contains('https://github.com/Genymobile/scrcpy'));
+    expect(linkUris, contains('https://github.com/lqqyt2423/go-mitmproxy'));
+    expect(linkUris, contains('https://pub.dev/packages/dio'));
   });
 }

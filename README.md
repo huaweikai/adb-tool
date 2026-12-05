@@ -56,6 +56,8 @@ ADB Tool 是一个面向 Android 调试与测试场景的跨平台桌面工具�
 - **测试配置**：维护被测 App 配置、常用路径、测试文本、深链接、Logcat 过滤条件，并可定义测试流程/步骤，支持复制配置后快速调整。
 - **测试会话**：创建测试会话时可继承当前测试配置的流程/步骤，右侧显示当前测试内容，支持对步骤标记通过或失败原因，并记录时间线、截图、录屏、日志等附件，生成测试报告，浏览和删除历史会话。
 - **设置**：提供统一的设置页面，支持亮色/暗色主题切换、中文/英文界面切换、录屏存储路径与录制方式配置等。
+- **抓包与 Mock（BETA）**：内置基于 `go-mitmproxy` 的跨平台 HTTP/HTTPS MITM 代理与 Mock / Rewrite 引擎，支持实时 WebSocket 请求流、JSON 语法高亮、一键复制 cURL、USB `adb reverse` 一键配置设备代理，以及多套自定义 CA 证书导入、重命名与切换。
+- **iOS 真机调试与原生抓包**：通过随包打包的 `pymobiledevice3` 支持 iOS 设备发现、应用与文件浏览、实时 syslog 日志、崩溃报告查看与挂载，以及 USB 原生网络抓包（导出 `.pcapng` / 一键在 Wireshark 中打开）。
 - **命令面板**：支持 Cmd/Ctrl+K 快速打开命令面板，提供键盘快捷键导航和全局操作入口，提升操作效率。
 
 ## 技术架构
@@ -214,11 +216,43 @@ Windows 开发时，从仓库根目录重新编译后端并启动桌面端：
 
 - [API 响应协议与接口字段](api/README.md)
 - [项目架构说明](PROJECT_OVERVIEW.md)
+- [第三方开源组件与许可证完整声明](THIRD_PARTY_NOTICES.md)
 
-## 第三方开源组件
+## 第三方开源组件与致谢
 
-桌面安装包附带 `pymobiledevice3`，用于 iOS 真机通信和诊断。CLI 与 Python 运行时在发布时打包，安装后可以从本地启动。Windows 连接 iPhone 还需要 Apple Mobile Device Service。 [项目源码](https://github.com/doronz88/pymobiledevice3) · [Windows 连接要求](https://doronz88.github.io/pymobiledevice3/installation/)
+本项目使用了以下第三方开源库、内置工具与运行时，完整的许可证、版权声明及间接依赖清单请查阅 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-应用内的 iOS 设备操作仍在接入。 [iOS 接入方案](docs/DEVICE_BACKEND_PLAN.md)
+### 内置工具与运行时
 
-`pymobiledevice3` 由 doronz88 和项目贡献者维护，采用 GPL-3.0-or-later。安装包内的 `pymobiledevice3-source.zip` 提供随包版本的相关源码、许可证与构建脚本。 [上游许可证](https://github.com/doronz88/pymobiledevice3/blob/master/LICENSE)
+| 组件 | 用途 | 许可证 | 项目地址 |
+|---|---|---|---|
+| **Android SDK Platform-Tools (`adb`)** | Android 设备通信、文件传输、Logcat 与 Shell | Apache-2.0（预编译包适用 Android SDK License） | [Android Developers](https://developer.android.com/tools/releases/platform-tools) |
+| **scrcpy**（含 FFmpeg / SDL3 / libusb） | Android 低延迟投屏与无窗口录屏 | Apache-2.0（FFmpeg / libusb: LGPL-2.1-or-later；SDL3: zlib） | [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) |
+| **pymobiledevice3**（含嵌入式 Python 运行时） | iOS 真机通信、实时日志、崩溃报告与原生 PCAP 抓包 | GPL-3.0-or-later（Python: PSF-2.0） | [doronz88/pymobiledevice3](https://github.com/doronz88/pymobiledevice3) |
+| **SQLite**（通过 `sqlite3_flutter_libs` 内嵌） | 本地结构化数据持久化 | Public Domain | [sqlite.org](https://www.sqlite.org/) |
+
+> **iOS / GPL 合规说明**：桌面安装包附带独立运行的 `pymobiledevice3` CLI 及 Python 运行时；Windows 连接 iPhone 仍需安装 Apple Mobile Device Service（[Windows 连接要求](https://doronz88.github.io/pymobiledevice3/installation/)）。`pymobiledevice3` 由 doronz88 及贡献者维护并采用 **GPL-3.0-or-later**，安装包内的 `pymobiledevice3-source.zip` 提供随包版本对应的源码、许可证与构建脚本（[上游许可证](https://github.com/doronz88/pymobiledevice3/blob/master/LICENSE)）。
+
+### Go 后端核心依赖（`backend/go.mod`）
+
+| 库 | 用途 | 许可证 | 项目地址 |
+|---|---|---|---|
+| `go-mitmproxy` | HTTP/HTTPS MITM 代理与抓包引擎 | MIT | [lqqyt2423/go-mitmproxy](https://github.com/lqqyt2423/go-mitmproxy) |
+| `gorilla/websocket` | 实时 Logcat、设备事件与抓包流 WebSocket | BSD-2-Clause | [gorilla/websocket](https://github.com/gorilla/websocket) |
+| `google/uuid` | 会话与规则唯一标识生成 | BSD-3-Clause | [google/uuid](https://github.com/google/uuid) |
+| `sirupsen/logrus` | 代理引擎日志级别与结构化日志 | MIT | [sirupsen/logrus](https://github.com/sirupsen/logrus) |
+
+### Flutter 桌面端核心依赖（`flutter_app/pubspec.yaml`）
+
+| 库 | 用途 | 许可证 | 项目地址 |
+|---|---|---|---|
+| **Flutter SDK** | 跨平台桌面 GUI 框架 | BSD-3-Clause | [flutter/flutter](https://github.com/flutter/flutter) |
+| `dio` | HTTP REST 客户端 | MIT | [cfug/dio](https://github.com/cfug/dio) |
+| `web_socket_channel` | WebSocket 客户端流 | BSD-3-Clause | [dart-lang/web_socket_channel](https://github.com/dart-lang/web_socket_channel) |
+| `provider` / `get_it` | 状态管理与依赖注入 | MIT | [provider](https://github.com/rrousselGit/provider) · [get_it](https://github.com/fluttercommunity/get_it) |
+| `drift` / `sqlite3_flutter_libs` | 响应式 SQLite ORM 与原生库 | MIT | [simolus3/drift](https://github.com/simolus3/drift) |
+| `pro_image_editor` | 截图标注与图片编辑 | BSD-3-Clause | [hm21/pro_image_editor](https://github.com/hm21/pro_image_editor) |
+| `archive` | ZIP/TAR 归档解压 | MIT | [brendan-duncan/archive](https://github.com/brendan-duncan/archive) |
+| `flutter_staggered_grid_view` | 瀑布流 / 网格视图 | MIT | [letsar/flutter_staggered_grid_view](https://github.com/letsar/flutter_staggered_grid_view) |
+| `flutter_typeahead` | 自动补全搜索输入 | BSD-2-Clause | [AbdulRahmanAlHamali/flutter_type_ahead](https://github.com/AbdulRahmanAlHamali/flutter_type_ahead) |
+| `file_selector` / `shared_preferences` / `path_provider` / `url_launcher` / `cross_file` / `path` | 原生文件选择器、偏好设置、路径与系统链接 | BSD-3-Clause | [flutter/packages](https://github.com/flutter/packages) |
