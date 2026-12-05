@@ -1,11 +1,20 @@
 package proxy
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	mitmproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
@@ -122,5 +131,187 @@ func TestProxyAddonMockAndRewrite(t *testing.T) {
 	}
 	if !strings.Contains(string(mitmFlow.Response.Body), "ADB Tool Proxy CA") {
 		t.Errorf("expected landing page content, got %s", string(mitmFlow.Response.Body))
+	}
+}
+
+func TestFilterAndSortLocalIPs(t *testing.T) {
+	candidates := []ifaceIP{
+		{ifaceName: "Mihomo", ip: net.ParseIP("198.18.0.1")},
+		{ifaceName: "VMware Network Adapter VMnet1", ip: net.ParseIP("192.168.73.1")},
+		{ifaceName: "VMware Network Adapter VMnet8", ip: net.ParseIP("192.168.202.1")},
+		{ifaceName: "vEthernet (WSL)", ip: net.ParseIP("172.24.16.1")},
+		{ifaceName: "WLAN", ip: net.ParseIP("192.168.31.179")},
+	}
+
+	got := filterAndSortLocalIPs(candidates, "")
+	if len(got) != 1 || got[0] != "192.168.31.179" {
+		t.Fatalf("expected only real WLAN IP [192.168.31.179], got %v", got)
+	}
+}
+
+func TestProxyAddonRecordsErrorsAndStreams(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "proxy_err_test_*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	srv, err := NewServer(Config{Port: 0, StorageDir: tempDir, MaxHistory: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+
+	u, _ := url.Parse("https://api.example.com/fail")
+	flow := &mitmproxy.Flow{
+		Request: &mitmproxy.Request{
+			Method: "GET",
+			URL:    u,
+			Header: make(http.Header),
+		},
+	}
+	addon.RequestError(flow, errors.New("tls: unknown certificate"))
+
+	sessions := srv.Sessions().GetAll("", 10)
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 error session, got %d", len(sessions))
+	}
+	if sessions[0].StatusCode != http.StatusBadGateway || !strings.Contains(sessions[0].RespBody, "unknown certificate") {
+		t.Errorf("unexpected error session: %+v", sessions[0])
+	}
+
+	connectURL, _ := url.Parse("//api.example.com:443")
+	connectFlow := &mitmproxy.Flow{
+		Request: &mitmproxy.Request{
+			Method: http.MethodConnect,
+			URL:    connectURL,
+			Header: make(http.Header),
+		},
+		Response: &mitmproxy.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+		},
+	}
+	addon.Responseheaders(connectFlow)
+
+	sessions = srv.Sessions().GetAll("", 10)
+	if len(sessions) != 2 {
+		t.Fatalf("expected 2 sessions after CONNECT tunnel, got %d", len(sessions))
+	}
+	if sessions[0].Method != http.MethodConnect || sessions[0].Host != "api.example.com:443" || sessions[0].URL != "tunnel://api.example.com:443" {
+		t.Errorf("unexpected CONNECT session: %+v", sessions[0])
+	}
+}
+
+func TestProxyStartDetectsPortConflict(t *testing.T) {
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	busyPort := ln.Addr().(*net.TCPAddr).Port
+
+	tempDir, err := os.MkdirTemp("", "proxy_port_test_*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	srv, err := NewServer(Config{Port: busyPort, StorageDir: tempDir, MaxHistory: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(busyPort); err == nil {
+		_ = srv.Stop()
+		t.Fatalf("expected Start to fail when port %d is already in use", busyPort)
+	}
+	if srv.IsRunning() {
+		t.Errorf("expected IsRunning() to be false after failed Start")
+	}
+}
+
+func generateTestCA(t *testing.T, cn string) (certPEM, keyPEM []byte) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: cn, Organization: []string{"TestOrg"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	return certPEM, keyPEM
+}
+
+func TestImportAndResetCustomCA(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "proxy_custom_ca_test_*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	srv, err := NewServer(Config{Port: 0, StorageDir: tempDir, MaxHistory: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.CAInfo().IsCustom {
+		t.Fatalf("expected default CA initially")
+	}
+
+	certPEM, keyPEM := generateTestCA(t, "Demo Company Root CA")
+	info, err := srv.ImportCustomCA("公司测试 CA", certPEM, keyPEM)
+	if err != nil {
+		t.Fatalf("ImportCustomCA failed: %v", err)
+	}
+	if !info.IsCustom || info.CommonName != "Demo Company Root CA" || info.Name != "公司测试 CA" {
+		t.Fatalf("unexpected custom CA info: %+v", info)
+	}
+
+	// List should contain default + imported custom CA
+	list := srv.ListCAs()
+	if len(list) != 2 {
+		t.Fatalf("expected 2 CAs in list, got %d", len(list))
+	}
+
+	// Rename custom CA
+	renamed, err := srv.RenameCA(info.ID, "公司生产 CA")
+	if err != nil || renamed.Name != "公司生产 CA" {
+		t.Fatalf("RenameCA failed: %v, got %+v", err, renamed)
+	}
+
+	// Switch back to default CA, then switch back to custom CA
+	if defInfo, err := srv.SelectCA(DefaultCAID); err != nil || defInfo.IsCustom {
+		t.Fatalf("SelectCA(default) failed: %v, got %+v", err, defInfo)
+	}
+	if switched, err := srv.SelectCA(info.ID); err != nil || !switched.Active || switched.ID != info.ID {
+		t.Fatalf("SelectCA(custom) failed: %v, got %+v", err, switched)
+	}
+
+	// Mismatched key should fail
+	_, otherKey := generateTestCA(t, "Other CA")
+	if _, err := srv.ImportCustomCA("Bad CA", certPEM, otherKey); err == nil {
+		t.Fatalf("expected error for mismatched cert and key")
+	}
+
+	// Delete active custom CA should fall back to default CA
+	if err := srv.DeleteCA(info.ID); err != nil {
+		t.Fatalf("DeleteCA failed: %v", err)
+	}
+	if srv.CAInfo().IsCustom {
+		t.Fatalf("expected active CA to fall back to default after delete")
+	}
+	if len(srv.ListCAs()) != 1 {
+		t.Fatalf("expected 1 CA after delete, got %d", len(srv.ListCAs()))
 	}
 }

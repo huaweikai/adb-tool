@@ -1118,6 +1118,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             icon: Icons.wifi_tethering,
             label: tr('networkProxy.title'),
             badge: 'MITM',
+            extraBadge: 'BETA',
             onTap: _openNetworkProxy,
           ),
           _buildGlobalEntry(

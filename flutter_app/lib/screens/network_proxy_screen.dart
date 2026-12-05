@@ -37,6 +37,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   List<MockRule> _rules = [];
   String _currentDeviceProxy = '';
+  String? _selectedIp;
 
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSub;
@@ -59,8 +60,13 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted) {
         _refreshStatus(silent: true);
-        if (_wsChannel == null && (_status?.running ?? false)) {
-          _connectWebSocket();
+        if (_status?.running ?? false) {
+          if (_wsChannel == null) {
+            _connectWebSocket();
+            _loadSessions();
+          } else if ((_status?.sessionCount ?? 0) != _sessions.length) {
+            _loadSessions();
+          }
         }
       }
     });
@@ -95,11 +101,17 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         .firstOrNull;
   }
 
+  Uri _buildProxyWsUri() {
+    final base = Uri.parse(_api.baseUrl);
+    final wsScheme = base.scheme == 'https' ? 'wss' : 'ws';
+    return base.replace(scheme: wsScheme, path: '/ws/proxy/sessions');
+  }
+
   void _connectWebSocket() {
     _wsSub?.cancel();
     _wsChannel?.sink.close();
 
-    final wsUri = Uri.parse('ws://localhost:9876/ws/proxy/sessions');
+    final wsUri = _buildProxyWsUri();
     try {
       _wsChannel = WebSocketChannel.connect(wsUri);
       _wsSub = _wsChannel?.stream.listen(
@@ -143,12 +155,18 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       if (!mounted) return;
       setState(() {
         _status = status;
-        if (!_loading && _portCtrl.text != status.port.toString()) {
+        if (status.ips.isNotEmpty) {
+          if (_selectedIp == null || !status.ips.contains(_selectedIp)) {
+            _selectedIp = status.ips.first;
+          }
+        }
+        if (status.running && _portCtrl.text != status.port.toString()) {
           _portCtrl.text = status.port.toString();
         }
       });
       if (status.running && _wsChannel == null) {
         _connectWebSocket();
+        _loadSessions();
       }
     } catch (_) {
     } finally {
@@ -235,24 +253,46 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     if (device == null) return;
 
     final ips = _status?.ips ?? [];
-    if (ips.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No local LAN IP detected')),
-      );
-      return;
-    }
-
     final port = _status?.port ?? 8899;
-    final ip = ips.first;
+    final selectedIp =
+        (_selectedIp != null && ips.contains(_selectedIp))
+            ? _selectedIp!
+            : (ips.isNotEmpty ? ips.first : '');
+    final isUsbDevice = !device.serial.contains(':');
 
     try {
-      await _api.setAdbProxy(device.serial, ip, port);
+      String effectiveProxy;
+      if (isUsbDevice) {
+        try {
+          await _api.setAdbProxy(
+            device.serial,
+            '127.0.0.1',
+            port,
+            useReverse: true,
+          );
+          effectiveProxy = '127.0.0.1:$port (USB reverse)';
+        } catch (_) {
+          if (selectedIp.isEmpty) rethrow;
+          await _api.setAdbProxy(device.serial, selectedIp, port);
+          effectiveProxy = '$selectedIp:$port';
+        }
+      } else {
+        if (selectedIp.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No local LAN IP detected')),
+          );
+          return;
+        }
+        await _api.setAdbProxy(device.serial, selectedIp, port);
+        effectiveProxy = '$selectedIp:$port';
+      }
+
       await _checkDeviceProxy();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              tr('networkProxy.deviceProxySuccess', {'proxy': '$ip:$port'}),
+              tr('networkProxy.deviceProxySuccess', {'proxy': effectiveProxy}),
             ),
           ),
         );
@@ -323,89 +363,470 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     }
   }
 
-  void _openCaDialog() {
-    showDialog(
+  Future<String?> _promptCaName(String initialName) async {
+    final ctrl = TextEditingController(text: initialName);
+    final res = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.verified_user, color: Colors.teal),
-            const SizedBox(width: 8),
-            Text(tr('networkProxy.caTitle')),
-          ],
+        title: Text(tr('networkProxy.caRenameTitle')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: tr('networkProxy.caNameHint'),
+            border: const OutlineInputBorder(),
+            isDense: true,
+          ),
+          onSubmitted: (val) => Navigator.pop(ctx, val.trim()),
         ),
-        content: SizedBox(
-          width: 580,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  tr('networkProxy.caDesc'),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.blue.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: Colors.blue.withValues(alpha: 0.3),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('networkProxy.cancel')),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: Text(tr('networkProxy.save')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return res;
+  }
+
+  Future<void> _openCaDialog() async {
+    List<ProxyCaInfo> caList = [];
+    try {
+      caList = await _api.getProxyCaList();
+    } catch (_) {}
+    if (!mounted) return;
+
+    bool busy = false;
+    String? errorMsg;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> reloadList() async {
+            caList = await _api.getProxyCaList();
+          }
+
+          Future<void> handleImport() async {
+            setDialogState(() {
+              busy = true;
+              errorMsg = null;
+            });
+            try {
+              final certFile = await openFile(
+                acceptedTypeGroups: const [
+                  XTypeGroup(
+                    label: 'CA Certificate (.crt / .pem / .cer)',
+                    extensions: ['crt', 'pem', 'cer'],
+                  ),
+                ],
+              );
+              if (certFile == null) {
+                setDialogState(() => busy = false);
+                return;
+              }
+              final certPem = await certFile.readAsString();
+              String keyPem = '';
+              if (!certPem.toUpperCase().contains('PRIVATE KEY')) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(tr('networkProxy.caSelectKeyPrompt')),
+                      duration: const Duration(seconds: 3),
+                    ),
+                  );
+                }
+                final keyFile = await openFile(
+                  acceptedTypeGroups: const [
+                    XTypeGroup(
+                      label: 'Private Key (.key / .pem)',
+                      extensions: ['key', 'pem'],
+                    ),
+                  ],
+                );
+                if (keyFile == null) {
+                  setDialogState(() => busy = false);
+                  return;
+                }
+                keyPem = await keyFile.readAsString();
+              }
+
+              final baseName = certFile.name.replaceAll(RegExp(r'\.[^.]+$'), '');
+              final chosenName = await _promptCaName(baseName);
+              if (chosenName == null) {
+                setDialogState(() => busy = false);
+                return;
+              }
+
+              final imported = await _api.importCustomCa(
+                name: chosenName,
+                certPem: certPem,
+                keyPem: keyPem,
+              );
+              await reloadList();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      tr('networkProxy.caImported', {'cn': imported.name}),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.download, color: Colors.blue),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: SelectableText(
-                          tr('networkProxy.caDownloadStep'),
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                      ),
-                    ],
+                );
+              }
+            } catch (e) {
+              errorMsg = e.toString();
+            } finally {
+              if (ctx.mounted) {
+                setDialogState(() => busy = false);
+              }
+            }
+          }
+
+          Future<void> handleSelect(ProxyCaInfo item) async {
+            if (item.active || busy) return;
+            setDialogState(() {
+              busy = true;
+              errorMsg = null;
+            });
+            try {
+              final switched = await _api.selectProxyCa(item.id);
+              await reloadList();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      tr('networkProxy.caSwitched', {'name': switched.name}),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  tr('networkProxy.caIosStep'),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  tr('networkProxy.caIosDetail'),
-                  style: const TextStyle(fontSize: 12.5, height: 1.4),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  tr('networkProxy.caAndroidStep'),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  tr('networkProxy.caAndroidDetail'),
-                  style: const TextStyle(fontSize: 12.5, height: 1.4),
+                );
+              }
+            } catch (e) {
+              errorMsg = e.toString();
+            } finally {
+              if (ctx.mounted) {
+                setDialogState(() => busy = false);
+              }
+            }
+          }
+
+          Future<void> handleRename(ProxyCaInfo item) async {
+            if (busy || item.isDefault) return;
+            final newName = await _promptCaName(item.name);
+            if (newName == null || newName.isEmpty || newName == item.name) {
+              return;
+            }
+            setDialogState(() {
+              busy = true;
+              errorMsg = null;
+            });
+            try {
+              final updated = await _api.renameProxyCa(item.id, newName);
+              await reloadList();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      tr('networkProxy.caRenamed', {'name': updated.name}),
+                    ),
+                  ),
+                );
+              }
+            } catch (e) {
+              errorMsg = e.toString();
+            } finally {
+              if (ctx.mounted) {
+                setDialogState(() => busy = false);
+              }
+            }
+          }
+
+          Future<void> handleDelete(ProxyCaInfo item) async {
+            if (busy || item.isDefault) return;
+            setDialogState(() {
+              busy = true;
+              errorMsg = null;
+            });
+            try {
+              await _api.deleteProxyCa(item.id);
+              await reloadList();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(tr('networkProxy.caDeleted'))),
+                );
+              }
+            } catch (e) {
+              errorMsg = e.toString();
+            } finally {
+              if (ctx.mounted) {
+                setDialogState(() => busy = false);
+              }
+            }
+          }
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                const Icon(Icons.verified_user, color: Colors.teal),
+                const SizedBox(width: 8),
+                Expanded(child: Text(tr('networkProxy.caTitle'))),
+                ElevatedButton.icon(
+                  onPressed: busy ? null : handleImport,
+                  icon: const Icon(Icons.upload_file, size: 16),
+                  label: Text(tr('networkProxy.caImportCustom')),
                 ),
               ],
             ),
-          ),
-        ),
-        actions: [
-          OutlinedButton.icon(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _exportCaCert();
-            },
-            icon: const Icon(Icons.save_alt, size: 16),
-            label: Text(tr('networkProxy.saveCaFile')),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('OK'),
-          ),
-        ],
+            content: SizedBox(
+              width: 640,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      tr('networkProxy.caManagerTitle'),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      tr('networkProxy.caImportHint'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(ctx).hintColor,
+                      ),
+                    ),
+                    if (errorMsg != null) ...[
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        errorMsg!,
+                        style: const TextStyle(color: Colors.red, fontSize: 12),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    ...caList.map((item) {
+                      final isActive = item.active;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: isActive
+                              ? Colors.teal.withValues(alpha: 0.08)
+                              : Colors.grey.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isActive
+                                ? Colors.teal.withValues(alpha: 0.5)
+                                : Colors.grey.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: ListTile(
+                          dense: true,
+                          onTap: busy ? null : () => handleSelect(item),
+                          leading: Icon(
+                            isActive
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            color: isActive ? Colors.teal : Colors.grey,
+                          ),
+                          title: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  item.name.isNotEmpty
+                                      ? item.name
+                                      : item.commonName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: item.isCustom
+                                      ? Colors.teal.withValues(alpha: 0.15)
+                                      : Colors.blueGrey.withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  item.isCustom
+                                      ? tr('networkProxy.caBadgeCustom')
+                                      : tr('networkProxy.caBadgeDefault'),
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: item.isCustom
+                                        ? Colors.teal
+                                        : Colors.blueGrey,
+                                  ),
+                                ),
+                              ),
+                              if (isActive) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.teal,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    tr('networkProxy.caActiveBadge'),
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'CN: ${item.commonName}  |  ${item.notBefore} ~ ${item.notAfter}',
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          trailing: item.isDefault
+                              ? null
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: tr('networkProxy.caRenameTitle'),
+                                      icon: const Icon(Icons.edit, size: 17),
+                                      onPressed: busy
+                                          ? null
+                                          : () => handleRename(item),
+                                    ),
+                                    IconButton(
+                                      tooltip: tr('networkProxy.delete'),
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                        color: Colors.red,
+                                      ),
+                                      onPressed: busy
+                                          ? null
+                                          : () => handleDelete(item),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 8),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: Text(
+                        tr('networkProxy.caInstallGuideTitle'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                      childrenPadding: const EdgeInsets.only(bottom: 8),
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: Colors.blue.withValues(alpha: 0.3),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.download, color: Colors.blue),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: SelectableText(
+                                  tr('networkProxy.caDownloadStep'),
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            tr('networkProxy.caIosStep'),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: SelectableText(
+                            tr('networkProxy.caIosDetail'),
+                            style: const TextStyle(fontSize: 12, height: 1.4),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            tr('networkProxy.caAndroidStep'),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: SelectableText(
+                            tr('networkProxy.caAndroidDetail'),
+                            style: const TextStyle(fontSize: 12, height: 1.4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _exportCaCert();
+                      },
+                icon: const Icon(Icons.save_alt, size: 16),
+                label: Text(tr('networkProxy.saveCaFile')),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -862,6 +1283,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         return Colors.red;
       case 'PATCH':
         return Colors.purple;
+      case 'CONNECT':
+        return Colors.teal;
       default:
         return Colors.grey;
     }
@@ -895,6 +1318,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         children: [
           // Header Bar
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
               color: theme.cardColor,
@@ -904,7 +1328,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 ),
               ),
             ),
-            child: Row(
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 // Start / Stop Proxy Button
                 ElevatedButton.icon(
@@ -924,7 +1351,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         : tr('networkProxy.start'),
                   ),
                 ),
-                const SizedBox(width: 12),
                 // Port input
                 SizedBox(
                   width: 90,
@@ -944,82 +1370,97 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
                 // LAN IPs badge
                 if (ips.isNotEmpty)
-                  PopupMenuButton<String>(
-                    tooltip: tr('networkProxy.lanIps'),
-                    onSelected: (ip) {
-                      Clipboard.setData(ClipboardData(text: '$ip:$port'));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('$ip:$port ${tr('networkProxy.copied')}'),
+                  Builder(
+                    builder: (context) {
+                      final activeIp =
+                          (_selectedIp != null && ips.contains(_selectedIp))
+                              ? _selectedIp!
+                              : ips.first;
+                      return PopupMenuButton<String>(
+                        tooltip: tr('networkProxy.lanIps'),
+                        onSelected: (ip) {
+                          setState(() => _selectedIp = ip);
+                          Clipboard.setData(ClipboardData(text: '$ip:$port'));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '$ip:$port ${tr('networkProxy.copied')}',
+                              ),
+                            ),
+                          );
+                        },
+                        itemBuilder: (ctx) => ips
+                            .map(
+                              (ip) => PopupMenuItem(
+                                value: ip,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      ip == activeIp
+                                          ? Icons.check_circle
+                                          : Icons.wifi,
+                                      size: 16,
+                                      color: ip == activeIp
+                                          ? Colors.teal
+                                          : null,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text('$ip:$port'),
+                                  ],
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.wifi,
+                                size: 16,
+                                color: running ? Colors.teal : Colors.grey,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '$activeIp:$port',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              if (ips.length > 1)
+                                const Icon(Icons.arrow_drop_down, size: 16),
+                            ],
+                          ),
                         ),
                       );
                     },
-                    itemBuilder: (ctx) => ips
-                        .map(
-                          (ip) => PopupMenuItem(
-                            value: ip,
-                            child: Row(
-                              children: [
-                                const Icon(Icons.wifi, size: 16),
-                                const SizedBox(width: 8),
-                                Text('$ip:$port'),
-                              ],
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.wifi,
-                            size: 16,
-                            color: running ? Colors.teal : Colors.grey,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            '${ips.first}:$port',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          if (ips.length > 1)
-                            const Icon(Icons.arrow_drop_down, size: 16),
-                        ],
-                      ),
-                    ),
                   ),
-                const Spacer(),
                 // ADB One-Click Proxy (for connected Android devices)
                 if (activeDevice != null) ...[
                   if (_currentDeviceProxy.isNotEmpty &&
-                      _currentDeviceProxy != ':0') ...[
+                      _currentDeviceProxy != ':0')
                     OutlinedButton.icon(
                       onPressed: _clearDeviceProxy,
                       icon: const Icon(Icons.link_off, size: 16, color: Colors.orange),
                       label: Text(tr('networkProxy.adbProxyClear')),
-                    ),
-                  ] else ...[
+                    )
+                  else
                     ElevatedButton.icon(
                       onPressed: running ? _setDeviceProxy : null,
                       icon: const Icon(Icons.link, size: 16),
                       label: Text(tr('networkProxy.adbProxySet')),
                     ),
-                  ],
-                  const SizedBox(width: 8),
                 ],
                 // Mock Rules button
                 OutlinedButton.icon(
@@ -1029,14 +1470,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     '${tr('networkProxy.mockRules')} (${_rules.where((r) => r.enabled).length})',
                   ),
                 ),
-                const SizedBox(width: 8),
                 // CA Certificate guide button
                 OutlinedButton.icon(
                   onPressed: _openCaDialog,
                   icon: const Icon(Icons.security, size: 16),
                   label: Text(tr('networkProxy.caGuide')),
                 ),
-                const SizedBox(width: 8),
                 // Clear sessions button
                 IconButton(
                   tooltip: tr('networkProxy.clearSessions'),

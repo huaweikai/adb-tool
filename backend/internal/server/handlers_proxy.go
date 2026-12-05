@@ -184,6 +184,161 @@ func (s *Server) handleProxyCACert(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(s.proxyServer.CA().GetCACertPEM())
 }
 
+func (s *Server) handleProxyCAInfo(w http.ResponseWriter, r *http.Request) {
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	writeJSON(w, s.proxyServer.CAInfo())
+}
+
+func (s *Server) handleProxyCAList(w http.ResponseWriter, r *http.Request) {
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	writeJSON(w, s.proxyServer.ListCAs())
+}
+
+func (s *Server) handleProxyCAImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	defer r.Body.Close()
+
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	var req struct {
+		Name    string `json:"name"`
+		CertPEM string `json:"certPem"`
+		KeyPEM  string `json:"keyPem"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.CertPEM) == "" {
+		writeAPIError(w, http.StatusBadRequest, "certPem required")
+		return
+	}
+
+	info, err := s.proxyServer.ImportCustomCA(req.Name, []byte(req.CertPEM), []byte(req.KeyPEM))
+	if err != nil {
+		Log.Add("proxy custom CA import error", err.Error(), err, 0)
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	Log.Add("proxy custom CA imported", fmt.Sprintf("id=%s name=%s cn=%s", info.ID, info.Name, info.CommonName), nil, 0)
+	writeJSON(w, info)
+}
+
+func (s *Server) handleProxyCASelect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	defer r.Body.Close()
+
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	info, err := s.proxyServer.SelectCA(req.ID)
+	if err != nil {
+		Log.Add("proxy CA select error", err.Error(), err, 0)
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	Log.Add("proxy CA switched", fmt.Sprintf("id=%s name=%s", info.ID, info.Name), nil, 0)
+	writeJSON(w, info)
+}
+
+func (s *Server) handleProxyCARename(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	defer r.Body.Close()
+
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	var req struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	info, err := s.proxyServer.RenameCA(req.ID, req.Name)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	Log.Add("proxy CA renamed", fmt.Sprintf("id=%s name=%s", info.ID, info.Name), nil, 0)
+	writeJSON(w, info)
+}
+
+func (s *Server) handleProxyCADelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeAPIError(w, http.StatusMethodNotAllowed, "DELETE required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		writeAPIError(w, http.StatusBadRequest, "id required")
+		return
+	}
+	if err := s.proxyServer.DeleteCA(id); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	Log.Add("proxy CA deleted", fmt.Sprintf("id=%s", id), nil, 0)
+	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
+func (s *Server) handleProxyCAReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	info, err := s.proxyServer.ResetDefaultCA()
+	if err != nil {
+		Log.Add("proxy CA reset error", err.Error(), err, 0)
+		writeAPIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	Log.Add("proxy CA reset to default", fmt.Sprintf("cn=%s", info.CommonName), nil, 0)
+	writeJSON(w, info)
+}
+
 func (s *Server) handleProxyWs(w http.ResponseWriter, r *http.Request) {
 	if s.proxyServer == nil {
 		http.Error(w, "proxy not initialized", http.StatusInternalServerError)
@@ -199,9 +354,27 @@ func (s *Server) handleProxyWs(w http.ResponseWriter, r *http.Request) {
 	ch := s.proxyServer.Sessions().Subscribe()
 	defer s.proxyServer.Sessions().Unsubscribe(ch)
 
-	for session := range ch {
-		if err := conn.WriteJSON(session); err != nil {
-			break
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-done:
+			return
+		case session, ok := <-ch:
+			if !ok {
+				return
+			}
+			if err := conn.WriteJSON(session); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -216,9 +389,10 @@ func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	var req struct {
-		Serial string `json:"serial"`
-		Host   string `json:"host"`
-		Port   int    `json:"port"`
+		Serial     string `json:"serial"`
+		Host       string `json:"host"`
+		Port       int    `json:"port"`
+		UseReverse bool   `json:"useReverse"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
@@ -226,9 +400,21 @@ func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Serial = strings.TrimSpace(req.Serial)
 	req.Host = strings.TrimSpace(req.Host)
+	if req.UseReverse && req.Host == "" {
+		req.Host = "127.0.0.1"
+	}
 	if req.Serial == "" || req.Host == "" || req.Port <= 0 {
 		writeAPIError(w, http.StatusBadRequest, "serial, host and port required")
 		return
+	}
+
+	if req.UseReverse || req.Host == "127.0.0.1" {
+		tcpSpec := fmt.Sprintf("tcp:%d", req.Port)
+		if out, err := s.adb.runRawContext(r.Context(), "-s", req.Serial, "reverse", tcpSpec, tcpSpec); err != nil {
+			writeAPIError(w, http.StatusInternalServerError, fmt.Sprintf("adb reverse error: %v (out: %s)", err, out))
+			return
+		}
+		req.Host = "127.0.0.1"
 	}
 
 	proxyAddr := fmt.Sprintf("%s:%d", req.Host, req.Port)
@@ -237,7 +423,7 @@ func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, fmt.Sprintf("set proxy error: %v (out: %s)", err, out))
 		return
 	}
-	Log.Add("adb proxy set", fmt.Sprintf("device=%s proxy=%s", req.Serial, proxyAddr), nil, 0)
+	Log.Add("adb proxy set", fmt.Sprintf("device=%s proxy=%s reverse=%v", req.Serial, proxyAddr, req.UseReverse || req.Host == "127.0.0.1"), nil, 0)
 	writeJSON(w, map[string]interface{}{"ok": true, "proxy": proxyAddr})
 }
 
@@ -265,6 +451,9 @@ func (s *Server) handleProxyAdbClear(w http.ResponseWriter, r *http.Request) {
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "http_proxy")
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "global_http_proxy_host")
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "global_http_proxy_port")
+	if s.proxyServer != nil && s.proxyServer.Port() > 0 {
+		_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "reverse", "--remove", fmt.Sprintf("tcp:%d", s.proxyServer.Port()))
+	}
 
 	Log.Add("adb proxy cleared", fmt.Sprintf("device=%s", req.Serial), nil, 0)
 	writeJSON(w, map[string]interface{}{"ok": true})

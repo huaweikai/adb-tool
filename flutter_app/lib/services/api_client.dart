@@ -76,7 +76,7 @@ export 'api/cleanup_api.dart'
 export 'api/view_hierarchy_api.dart' show ViewHierarchyApi;
 export 'api/ios_pcap_api.dart' show IosPcapApi, IosPcapStatus;
 export 'api/network_proxy_api.dart'
-    show NetworkProxyApi, ProxyServerStatus, ProxyStatus;
+    show NetworkProxyApi, ProxyServerStatus, ProxyStatus, ProxyCaInfo;
 
 // ===== Public value types shared across domains =====
 

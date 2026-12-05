@@ -2,12 +2,19 @@ package server
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"adb-tool/backend/internal/proxy"
 )
@@ -188,5 +195,84 @@ func TestProxyHandlersSessions(t *testing.T) {
 	_ = json.Unmarshal(afterBytes, &after)
 	if len(after) != 0 {
 		t.Errorf("expected 0 sessions after clear, got %d", len(after))
+	}
+}
+
+func TestProxyHandlersCAManagement(t *testing.T) {
+	s := newTestProxyServer(t)
+
+	// Generate a valid test CA cert + key
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(42),
+		Subject:               pkix.Name{CommonName: "Handler Test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+
+	// Import custom CA
+	importBody, _ := json.Marshal(map[string]string{
+		"name":    "Staging CA",
+		"certPem": certPEM,
+		"keyPem":  keyPEM,
+	})
+	wImp := httptest.NewRecorder()
+	s.handleProxyCAImport(wImp, httptest.NewRequest(http.MethodPost, "/api/proxy/ca/import", bytes.NewReader(importBody)))
+	if wImp.Code != http.StatusOK {
+		t.Fatalf("expected 200 on CA import, got %d: %s", wImp.Code, wImp.Body.String())
+	}
+	var impResp apiResponse
+	_ = json.Unmarshal(wImp.Body.Bytes(), &impResp)
+	impMap := impResp.Data.(map[string]interface{})
+	caID := impMap["id"].(string)
+	if impMap["name"] != "Staging CA" || impMap["active"] != true {
+		t.Fatalf("unexpected imported CA: %+v", impMap)
+	}
+
+	// List CAs
+	wList := httptest.NewRecorder()
+	s.handleProxyCAList(wList, httptest.NewRequest(http.MethodGet, "/api/proxy/ca/list", nil))
+	if wList.Code != http.StatusOK {
+		t.Fatalf("expected 200 on CA list, got %d", wList.Code)
+	}
+	var listResp apiResponse
+	_ = json.Unmarshal(wList.Body.Bytes(), &listResp)
+	if len(listResp.Data.([]interface{})) != 2 {
+		t.Fatalf("expected 2 CAs in list, got %v", listResp.Data)
+	}
+
+	// Rename CA
+	renameBody, _ := json.Marshal(map[string]string{"id": caID, "name": "Prod CA"})
+	wRen := httptest.NewRecorder()
+	s.handleProxyCARename(wRen, httptest.NewRequest(http.MethodPost, "/api/proxy/ca/rename", bytes.NewReader(renameBody)))
+	if wRen.Code != http.StatusOK {
+		t.Fatalf("expected 200 on CA rename, got %d", wRen.Code)
+	}
+
+	// Select default CA
+	selBody, _ := json.Marshal(map[string]string{"id": proxy.DefaultCAID})
+	wSel := httptest.NewRecorder()
+	s.handleProxyCASelect(wSel, httptest.NewRequest(http.MethodPost, "/api/proxy/ca/select", bytes.NewReader(selBody)))
+	if wSel.Code != http.StatusOK {
+		t.Fatalf("expected 200 on CA select, got %d", wSel.Code)
+	}
+
+	// Delete custom CA
+	wDel := httptest.NewRecorder()
+	s.handleProxyCADelete(wDel, httptest.NewRequest(http.MethodDelete, "/api/proxy/ca?id="+caID, nil))
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("expected 200 on CA delete, got %d", wDel.Code)
 	}
 }

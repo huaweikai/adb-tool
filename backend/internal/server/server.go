@@ -112,6 +112,9 @@ func New(adbPath string, webFS fs.FS, clipboardApk []byte, scrcpyFS embed.FS) *S
 		StorageDir: proxyStorageDir,
 		MaxHistory: 1000,
 	}); err == nil {
+		proxySrv.SetErrorLogger(func(msg string, err error) {
+			Log.Add("proxy", msg, err, 0)
+		})
 		s.proxyServer = proxySrv
 	} else {
 		Log.Add("proxy init error", "", err, 0)
@@ -356,6 +359,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/proxy/sessions/clear", s.handleProxySessionsClear)
 	mux.HandleFunc("/api/proxy/rules", s.handleProxyRules)
 	mux.HandleFunc("GET /api/proxy/ca.crt", s.handleProxyCACert)
+	mux.HandleFunc("GET /api/proxy/ca/info", s.handleProxyCAInfo)
+	mux.HandleFunc("GET /api/proxy/ca/list", s.handleProxyCAList)
+	mux.HandleFunc("POST /api/proxy/ca/import", s.handleProxyCAImport)
+	mux.HandleFunc("POST /api/proxy/ca/select", s.handleProxyCASelect)
+	mux.HandleFunc("POST /api/proxy/ca/rename", s.handleProxyCARename)
+	mux.HandleFunc("DELETE /api/proxy/ca", s.handleProxyCADelete)
+	mux.HandleFunc("POST /api/proxy/ca/reset", s.handleProxyCAReset)
 	mux.HandleFunc("/ws/proxy/sessions", s.handleProxyWs)
 	mux.HandleFunc("POST /api/proxy/adb/set", s.handleProxyAdbSet)
 	mux.HandleFunc("POST /api/proxy/adb/clear", s.handleProxyAdbClear)

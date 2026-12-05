@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,7 +33,24 @@ type Server struct {
 	mitmProxy  *mitmproxy.Proxy
 	ca         *CA
 	running    int32
+	errLogger  func(msg string, err error)
 	mu         sync.Mutex
+}
+
+// SetErrorLogger configures an optional callback for runtime proxy errors.
+func (s *Server) SetErrorLogger(fn func(msg string, err error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.errLogger = fn
+}
+
+func (s *Server) logErr(msg string, err error) {
+	s.mu.Lock()
+	fn := s.errLogger
+	s.mu.Unlock()
+	if fn != nil {
+		fn(msg, err)
+	}
 }
 
 // Config holds initialization parameters for the proxy server.
@@ -61,19 +79,94 @@ func NewServer(cfg Config) (*Server, error) {
 	ruleStore := NewRuleStore(cfg.StorageDir)
 	sessionBuf := NewSessionStore(cfg.MaxHistory)
 
-	var ca *CA
-	if signCA, err := mitmcert.NewSelfSignCA(caDir); err == nil && signCA != nil {
-		rootCert := signCA.GetRootCA()
-		ca = NewCAFromCert(rootCert)
-	}
-
-	return &Server{
+	srv := &Server{
 		caRootPath: caDir,
 		ruleStore:  ruleStore,
 		sessionBuf: sessionBuf,
 		port:       cfg.Port,
-		ca:         ca,
-	}, nil
+	}
+	srv.initCAStore()
+	return srv, nil
+}
+
+func (s *Server) defaultCADir() string {
+	return filepath.Join(s.caRootPath, "default")
+}
+
+func (s *Server) customCADir(id string) string {
+	return filepath.Join(s.caRootPath, "cas", id)
+}
+
+func (s *Server) registryPath() string {
+	return filepath.Join(s.caRootPath, "ca_registry.json")
+}
+
+func (s *Server) initCAStore() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_ = os.MkdirAll(s.defaultCADir(), 0700)
+	_ = os.MkdirAll(filepath.Join(s.caRootPath, "cas"), 0700)
+
+	reg := loadCARegistry(s.registryPath())
+
+	// Migrate legacy single-file CA layout if present.
+	legacyCA := filepath.Join(s.caRootPath, "mitmproxy-ca.pem")
+	legacyMarker := filepath.Join(s.caRootPath, "custom-ca.marker")
+	defaultCAFile := filepath.Join(s.defaultCADir(), "mitmproxy-ca.pem")
+	if _, err := os.Stat(legacyCA); err == nil {
+		if _, markerErr := os.Stat(legacyMarker); markerErr == nil && len(reg.Entries) == 0 {
+			id := newCAID()
+			destDir := s.customCADir(id)
+			_ = os.MkdirAll(destDir, 0700)
+			if data, rerr := os.ReadFile(legacyCA); rerr == nil {
+				_ = os.WriteFile(filepath.Join(destDir, "mitmproxy-ca.pem"), data, 0600)
+				name := "Custom CA"
+				if loaded, lerr := loadCertFromCADir(destDir); lerr == nil && loaded.rootCert != nil && loaded.rootCert.Subject.CommonName != "" {
+					name = loaded.rootCert.Subject.CommonName
+				}
+				reg.Entries = append(reg.Entries, caRegistryEntry{
+					ID:        id,
+					Name:      name,
+					CreatedAt: time.Now().UnixMilli(),
+				})
+				reg.ActiveID = id
+				_ = saveCARegistry(s.registryPath(), reg)
+			}
+			_ = os.Remove(legacyMarker)
+			_ = os.Remove(legacyCA)
+		} else if _, defErr := os.Stat(defaultCAFile); os.IsNotExist(defErr) {
+			if data, rerr := os.ReadFile(legacyCA); rerr == nil {
+				_ = os.WriteFile(defaultCAFile, data, 0600)
+			}
+		}
+	}
+
+	// Ensure default CA always exists.
+	if _, err := mitmcert.NewSelfSignCA(s.defaultCADir()); err != nil {
+		s.logErr("init default CA failed", err)
+	}
+
+	// Load active CA.
+	activeDir := s.activeCADirLocked()
+	if loaded, err := loadCertFromCADir(activeDir); err == nil {
+		s.ca = loaded
+	} else if loadedDef, err2 := loadCertFromCADir(s.defaultCADir()); err2 == nil {
+		s.ca = loadedDef
+		reg.ActiveID = DefaultCAID
+		_ = saveCARegistry(s.registryPath(), reg)
+	}
+}
+
+func (s *Server) activeCADirLocked() string {
+	reg := loadCARegistry(s.registryPath())
+	if reg.ActiveID != "" && reg.ActiveID != DefaultCAID {
+		dir := s.customCADir(reg.ActiveID)
+		if _, err := os.Stat(filepath.Join(dir, "mitmproxy-ca.pem")); err == nil {
+			return dir
+		}
+	}
+	return s.defaultCADir()
 }
 
 // CA returns the CA wrapper instance.
@@ -81,6 +174,280 @@ func (s *Server) CA() *CA {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.ca
+}
+
+// ListCAs returns all available CAs (default + imported custom CAs).
+func (s *Server) ListCAs() []*CAInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listCAsLocked()
+}
+
+func (s *Server) listCAsLocked() []*CAInfo {
+	reg := loadCARegistry(s.registryPath())
+	result := make([]*CAInfo, 0, len(reg.Entries)+1)
+
+	defCA, _ := loadCertFromCADir(s.defaultCADir())
+	result = append(result, defCA.InfoWithMeta(
+		DefaultCAID,
+		"Default CA",
+		false,
+		reg.ActiveID == "" || reg.ActiveID == DefaultCAID,
+		0,
+	))
+
+	for _, entry := range reg.Entries {
+		ca, err := loadCertFromCADir(s.customCADir(entry.ID))
+		if err != nil {
+			continue
+		}
+		result = append(result, ca.InfoWithMeta(
+			entry.ID,
+			entry.Name,
+			true,
+			reg.ActiveID == entry.ID,
+			entry.CreatedAt,
+		))
+	}
+	return result
+}
+
+// CAInfo returns metadata for the currently active CA certificate.
+func (s *Server) CAInfo() *CAInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, item := range s.listCAsLocked() {
+		if item.Active {
+			return item
+		}
+	}
+	if s.ca != nil {
+		return s.ca.Info(false)
+	}
+	return &CAInfo{ID: DefaultCAID, Name: "Default CA", IsDefault: true, Active: true}
+}
+
+// ImportCustomCA validates and stores a new custom CA certificate + RSA private key,
+// activates it, and hot-restarts the proxy listener if it is currently running.
+func (s *Server) ImportCustomCA(name string, certPEM, keyPEM []byte) (*CAInfo, error) {
+	normKey, normCert, parsedCert, err := parseCustomCA(certPEM, keyPEM)
+	if err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		if parsedCert.Subject.CommonName != "" {
+			name = parsedCert.Subject.CommonName
+		} else {
+			name = "Custom CA"
+		}
+	}
+
+	s.mu.Lock()
+	wasRunning := atomic.LoadInt32(&s.running) == 1
+	activePort := s.port
+	if wasRunning {
+		_ = s.stopLocked()
+	}
+
+	id := newCAID()
+	destDir := s.customCADir(id)
+	if err := os.MkdirAll(destDir, 0700); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("create custom ca dir: %w", err)
+	}
+
+	combined := append(append([]byte{}, normKey...), normCert...)
+	if err := os.WriteFile(filepath.Join(destDir, "mitmproxy-ca.pem"), combined, 0600); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("write custom ca file: %w", err)
+	}
+	_ = os.WriteFile(filepath.Join(destDir, "mitmproxy-ca-cert.pem"), normCert, 0644)
+	_ = os.WriteFile(filepath.Join(destDir, "mitmproxy-ca-cert.cer"), normCert, 0644)
+
+	now := time.Now().UnixMilli()
+	reg := loadCARegistry(s.registryPath())
+	reg.Entries = append(reg.Entries, caRegistryEntry{
+		ID:        id,
+		Name:      name,
+		CreatedAt: now,
+	})
+	reg.ActiveID = id
+	if err := saveCARegistry(s.registryPath(), reg); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("save ca registry: %w", err)
+	}
+
+	s.ca = NewCAFromCert(parsedCert)
+	info := s.ca.InfoWithMeta(id, name, true, true, now)
+	s.mu.Unlock()
+
+	if wasRunning {
+		if err := s.Start(activePort); err != nil {
+			return info, fmt.Errorf("custom CA imported, but failed to restart proxy on :%d: %w", activePort, err)
+		}
+	}
+	return info, nil
+}
+
+// SelectCA switches the active root CA by ID ("default" or a custom CA ID),
+// hot-restarting the proxy listener if it is currently running.
+func (s *Server) SelectCA(id string) (*CAInfo, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, fmt.Errorf("ca id required")
+	}
+
+	s.mu.Lock()
+	reg := loadCARegistry(s.registryPath())
+
+	var targetDir string
+	var entryName string
+	var createdAt int64
+	isCustom := id != DefaultCAID
+
+	if !isCustom {
+		targetDir = s.defaultCADir()
+		entryName = "Default CA"
+	} else {
+		found := false
+		for _, e := range reg.Entries {
+			if e.ID == id {
+				found = true
+				entryName = e.Name
+				createdAt = e.CreatedAt
+				break
+			}
+		}
+		if !found {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("CA %q not found", id)
+		}
+		targetDir = s.customCADir(id)
+	}
+
+	loaded, err := loadCertFromCADir(targetDir)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("load CA %q: %w", id, err)
+	}
+
+	wasRunning := atomic.LoadInt32(&s.running) == 1
+	activePort := s.port
+	if wasRunning {
+		_ = s.stopLocked()
+	}
+
+	reg.ActiveID = id
+	if err := saveCARegistry(s.registryPath(), reg); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("save ca registry: %w", err)
+	}
+
+	s.ca = loaded
+	info := loaded.InfoWithMeta(id, entryName, isCustom, true, createdAt)
+	s.mu.Unlock()
+
+	if wasRunning {
+		if err := s.Start(activePort); err != nil {
+			return info, fmt.Errorf("CA switched, but failed to restart proxy on :%d: %w", activePort, err)
+		}
+	}
+	return info, nil
+}
+
+// RenameCA updates the display name of a custom CA.
+func (s *Server) RenameCA(id, name string) (*CAInfo, error) {
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if id == "" || name == "" {
+		return nil, fmt.Errorf("id and name required")
+	}
+	if id == DefaultCAID {
+		return nil, fmt.Errorf("cannot rename default CA")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	reg := loadCARegistry(s.registryPath())
+	idx := -1
+	for i, e := range reg.Entries {
+		if e.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, fmt.Errorf("CA %q not found", id)
+	}
+
+	reg.Entries[idx].Name = name
+	if err := saveCARegistry(s.registryPath(), reg); err != nil {
+		return nil, fmt.Errorf("save ca registry: %w", err)
+	}
+
+	loaded, _ := loadCertFromCADir(s.customCADir(id))
+	return loaded.InfoWithMeta(id, name, true, reg.ActiveID == id, reg.Entries[idx].CreatedAt), nil
+}
+
+// DeleteCA removes a custom CA by ID. If it was active, automatically falls back to the default CA.
+func (s *Server) DeleteCA(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("id required")
+	}
+	if id == DefaultCAID {
+		return fmt.Errorf("cannot delete default CA")
+	}
+
+	s.mu.Lock()
+	reg := loadCARegistry(s.registryPath())
+	idx := -1
+	for i, e := range reg.Entries {
+		if e.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		s.mu.Unlock()
+		return fmt.Errorf("CA %q not found", id)
+	}
+
+	wasActive := reg.ActiveID == id
+	wasRunning := atomic.LoadInt32(&s.running) == 1
+	activePort := s.port
+	if wasActive && wasRunning {
+		_ = s.stopLocked()
+	}
+
+	reg.Entries = append(reg.Entries[:idx], reg.Entries[idx+1:]...)
+	if wasActive {
+		reg.ActiveID = DefaultCAID
+	}
+	if err := saveCARegistry(s.registryPath(), reg); err != nil {
+		s.mu.Unlock()
+		return fmt.Errorf("save ca registry: %w", err)
+	}
+	_ = os.RemoveAll(s.customCADir(id))
+
+	if wasActive {
+		if defCA, err := loadCertFromCADir(s.defaultCADir()); err == nil {
+			s.ca = defCA
+		}
+	}
+	s.mu.Unlock()
+
+	if wasActive && wasRunning {
+		return s.Start(activePort)
+	}
+	return nil
+}
+
+// ResetDefaultCA switches the active CA back to the built-in default CA.
+func (s *Server) ResetDefaultCA() (*CAInfo, error) {
+	return s.SelectCA(DefaultCAID)
 }
 
 // Rules returns the RuleStore instance.
@@ -115,10 +482,17 @@ func (s *Server) Start(port int) error {
 		_ = s.stopLocked()
 	}
 
+	addr := fmt.Sprintf(":%d", port)
+	probeLn, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen on port %d failed: %w", port, err)
+	}
+	_ = probeLn.Close()
+
 	opts := &mitmproxy.Options{
-		Addr:              fmt.Sprintf(":%d", port),
+		Addr:              addr,
 		SslInsecure:       true,
-		CaRootPath:        s.caRootPath,
+		CaRootPath:        s.activeCADirLocked(),
 		StreamLargeBodies: 1024 * 1024 * 5,
 	}
 
@@ -136,14 +510,32 @@ func (s *Server) Start(port int) error {
 	s.port = port
 	atomic.StoreInt32(&s.running, 1)
 
+	startErrCh := make(chan error, 1)
 	go func() {
-		if err := p.Start(); err != nil {
-			// Proxy stopped or encountered a fatal listen error
+		err := p.Start()
+		if err != nil && !strings.Contains(err.Error(), "Server closed") && !strings.Contains(err.Error(), "use of closed network connection") {
+			s.logErr("proxy server exited with error", err)
+			select {
+			case startErrCh <- err:
+			default:
+			}
 		}
-		atomic.StoreInt32(&s.running, 0)
+		s.mu.Lock()
+		if s.mitmProxy == p {
+			atomic.StoreInt32(&s.running, 0)
+			s.mitmProxy = nil
+		}
+		s.mu.Unlock()
 	}()
 
-	return nil
+	select {
+	case err := <-startErrCh:
+		atomic.StoreInt32(&s.running, 0)
+		s.mitmProxy = nil
+		return fmt.Errorf("start mitm proxy on :%d: %w", port, err)
+	case <-time.After(80 * time.Millisecond):
+		return nil
+	}
 }
 
 // Stop terminates the proxy listener.
@@ -286,6 +678,83 @@ func (a *proxyAddon) Response(f *mitmproxy.Flow) {
 	a.server.sessionBuf.Add(sess)
 }
 
+// Responseheaders records CONNECT tunnel requests and streaming/SSE responses
+// that bypass the Response body hook (e.g. when the client rejects TLS/CA).
+func (a *proxyAddon) Responseheaders(f *mitmproxy.Flow) {
+	if f == nil || f.Request == nil || f.Response == nil {
+		return
+	}
+	if f.Request.Method == http.MethodConnect {
+		sess := a.flowToSession(f, false, "")
+		host := sess.Host
+		if host == "" && f.Request.Raw() != nil {
+			host = f.Request.Raw().Host
+		}
+		if host == "" {
+			host = f.Request.Header.Get("Host")
+		}
+		sess.Host = host
+		sess.Scheme = "tunnel"
+		if host != "" {
+			sess.URL = "tunnel://" + host
+		}
+		if sess.Path == "" {
+			sess.Path = "/"
+		}
+		sess.StatusCode = http.StatusOK
+		sess.StatusText = "Tunnel"
+		sess.RespBody = "HTTPS CONNECT Tunnel (" + host + ")\n\n" +
+			"If decrypted HTTP requests for this host do not appear, the app likely rejected the proxy CA certificate (Android 7+ ignores user CAs by default) or uses SSL Pinning."
+		sess.RespSize = int64(len(sess.RespBody))
+		a.server.sessionBuf.Add(sess)
+		return
+	}
+	contentType := strings.ToLower(f.Response.Header.Get("Content-Type"))
+	if f.Stream || strings.Contains(contentType, "text/event-stream") {
+		sess := a.flowToSession(f, false, "")
+		if sess.RespBody == "" {
+			sess.RespBody = "(streaming response)"
+		}
+		a.server.sessionBuf.Add(sess)
+	}
+}
+
+// RequestError records failed upstream requests so users can diagnose proxy/TLS/network issues.
+func (a *proxyAddon) RequestError(f *mitmproxy.Flow, err error) {
+	if f == nil || f.Request == nil {
+		return
+	}
+	a.server.logErr("proxy request error: "+f.Request.URL.String(), err)
+	sess := a.flowToSession(f, false, "")
+	if sess.StatusCode == 0 {
+		sess.StatusCode = http.StatusBadGateway
+	}
+	sess.StatusText = "Proxy Error"
+	if err != nil {
+		sess.RespBody = err.Error()
+		sess.RespSize = int64(len(sess.RespBody))
+	}
+	a.server.sessionBuf.Add(sess)
+}
+
+// HTTPConnectError records failed CONNECT tunnel attempts (e.g. unreachable upstream or firewall).
+func (a *proxyAddon) HTTPConnectError(f *mitmproxy.Flow, err error) {
+	if f == nil || f.Request == nil {
+		return
+	}
+	a.server.logErr("proxy connect error: "+f.Request.URL.String(), err)
+	sess := a.flowToSession(f, false, "")
+	if sess.StatusCode == 0 {
+		sess.StatusCode = http.StatusBadGateway
+	}
+	sess.StatusText = "Connect Error"
+	if err != nil {
+		sess.RespBody = err.Error()
+		sess.RespSize = int64(len(sess.RespBody))
+	}
+	a.server.sessionBuf.Add(sess)
+}
+
 func (a *proxyAddon) handleMitmLanding(f *mitmproxy.Flow) *mitmproxy.Response {
 	path := f.Request.URL.Path
 	ca := a.server.CA()
@@ -415,13 +884,141 @@ func (a *proxyAddon) flowToSession(f *mitmproxy.Flow, isMocked bool, matchedRule
 	}
 }
 
-// GetLocalIPs enumerates non-loopback IPv4 addresses of this host.
+type ifaceIP struct {
+	ifaceName string
+	ip        net.IP
+}
+
+var virtualIfaceKeywords = []string{
+	"mihomo", "clash", "sing-box", "singbox", "flclash", "nekobox", "v2ray",
+	"vmware", "vmnet", "virtualbox", "vbox", "vethernet", "hyper-v", "wsl",
+	"docker", "podman", "tailscale", "wireguard", "zerotier", "radmin",
+	"hamachi", "npcap", "loopback", "virbr", "veth", "utun", "tun", "tap",
+}
+
+func isVirtualInterfaceName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
+	for _, kw := range virtualIfaceKeywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isVirtualOrReservedIP(ip net.IP) bool {
+	v4 := ip.To4()
+	if v4 == nil {
+		return true
+	}
+	if v4.IsLoopback() || v4.IsLinkLocalUnicast() || v4.IsLinkLocalMulticast() || v4.IsUnspecified() {
+		return true
+	}
+	// 198.18.0.0/15 — RFC 2544 benchmark range, widely used by Clash/Mihomo/sing-box TUN fake-ip
+	if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
+		return true
+	}
+	// 100.64.0.0/10 — CGNAT / Tailscale
+	if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return true
+	}
+	return false
+}
+
+func ipPriority(item ifaceIP, preferredIP string) int {
+	ipStr := item.ip.String()
+	score := 0
+	if preferredIP != "" && ipStr == preferredIP {
+		score += 1000
+	}
+	v4 := item.ip.To4()
+	if v4 != nil {
+		switch {
+		case v4[0] == 192 && v4[1] == 168:
+			score += 300
+		case v4[0] == 10:
+			score += 200
+		case v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31:
+			score += 150
+		default:
+			score += 50
+		}
+	}
+	lowerName := strings.ToLower(item.ifaceName)
+	if strings.Contains(lowerName, "wi-fi") || strings.Contains(lowerName, "wifi") ||
+		strings.Contains(lowerName, "wlan") || strings.Contains(lowerName, "en0") {
+		score += 80
+	} else if strings.Contains(lowerName, "ethernet") || strings.Contains(lowerName, "以太网") {
+		score += 60
+	}
+	return score
+}
+
+func filterAndSortLocalIPs(candidates []ifaceIP, preferredIP string) []string {
+	var primary []ifaceIP
+	var fallback []ifaceIP
+
+	for _, c := range candidates {
+		if c.ip == nil || c.ip.To4() == nil || c.ip.IsLoopback() {
+			continue
+		}
+		fallback = append(fallback, c)
+		if isVirtualOrReservedIP(c.ip) || isVirtualInterfaceName(c.ifaceName) {
+			continue
+		}
+		primary = append(primary, c)
+	}
+
+	selected := primary
+	if len(selected) == 0 {
+		selected = fallback
+	}
+	if len(selected) == 0 {
+		return []string{"127.0.0.1"}
+	}
+
+	sort.SliceStable(selected, func(i, j int) bool {
+		return ipPriority(selected[i], preferredIP) > ipPriority(selected[j], preferredIP)
+	})
+
+	seen := make(map[string]struct{}, len(selected))
+	ips := make([]string, 0, len(selected))
+	for _, item := range selected {
+		s := item.ip.String()
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		ips = append(ips, s)
+	}
+	return ips
+}
+
+func detectDefaultOutboundIP() string {
+	conn, err := net.Dial("udp4", "8.8.8.8:80")
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	if udpAddr, ok := conn.LocalAddr().(*net.UDPAddr); ok && udpAddr.IP != nil {
+		if !isVirtualOrReservedIP(udpAddr.IP) {
+			return udpAddr.IP.String()
+		}
+	}
+	return ""
+}
+
+// GetLocalIPs enumerates non-loopback IPv4 addresses of this host,
+// filtering out virtual/TUN interfaces and prioritizing the active LAN IP.
 func GetLocalIPs() []string {
-	var ips []string
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return []string{"127.0.0.1"}
 	}
+	var candidates []ifaceIP
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -439,14 +1036,14 @@ func GetLocalIPs() []string {
 				ip = v.IP
 			}
 			if ip != nil && ip.To4() != nil && !ip.IsLoopback() {
-				ips = append(ips, ip.String())
+				candidates = append(candidates, ifaceIP{
+					ifaceName: iface.Name,
+					ip:        ip.To4(),
+				})
 			}
 		}
 	}
-	if len(ips) == 0 {
-		return []string{"127.0.0.1"}
-	}
-	return ips
+	return filterAndSortLocalIPs(candidates, detectDefaultOutboundIP())
 }
 
 func renderLandingHTML(port int) string {

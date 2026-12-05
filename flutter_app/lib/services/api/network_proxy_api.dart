@@ -3,6 +3,51 @@ import 'package:adb_tool/models/proxy_session.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:dio/dio.dart';
 
+class ProxyCaInfo {
+  final String id;
+  final String name;
+  final String commonName;
+  final String organization;
+  final String notBefore;
+  final String notAfter;
+  final String sha256Fingerprint;
+  final bool isCustom;
+  final bool isDefault;
+  final bool active;
+  final int createdAt;
+
+  const ProxyCaInfo({
+    required this.id,
+    required this.name,
+    required this.commonName,
+    required this.organization,
+    required this.notBefore,
+    required this.notAfter,
+    required this.sha256Fingerprint,
+    required this.isCustom,
+    required this.isDefault,
+    required this.active,
+    required this.createdAt,
+  });
+
+  factory ProxyCaInfo.fromJson(Map<String, dynamic> json) {
+    final isCustom = json['isCustom'] == true;
+    return ProxyCaInfo(
+      id: json['id']?.toString() ?? (isCustom ? 'custom' : 'default'),
+      name: json['name']?.toString() ?? '',
+      commonName: json['commonName']?.toString() ?? '',
+      organization: json['organization']?.toString() ?? '',
+      notBefore: json['notBefore']?.toString() ?? '',
+      notAfter: json['notAfter']?.toString() ?? '',
+      sha256Fingerprint: json['sha256Fingerprint']?.toString() ?? '',
+      isCustom: isCustom,
+      isDefault: json['isDefault'] == true || !isCustom,
+      active: json['active'] == true,
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 typedef ProxyStatus = ProxyServerStatus;
 
 class ProxyServerStatus {
@@ -133,13 +178,19 @@ mixin NetworkProxyApi on ApiBase {
     return isOk(response);
   }
 
-  Future<bool> setAdbProxy(String serial, String host, int port) async {
+  Future<bool> setAdbProxy(
+    String serial,
+    String host,
+    int port, {
+    bool useReverse = false,
+  }) async {
     final response = await dio.post(
       '/api/proxy/adb/set',
       data: {
         'serial': serial,
         'host': host,
         'port': port,
+        'useReverse': useReverse,
       },
     );
     throwIfNotOk(response);
@@ -171,6 +222,72 @@ mixin NetworkProxyApi on ApiBase {
       options: Options(responseType: ResponseType.plain),
     );
     return response.data?.toString() ?? '';
+  }
+
+  Future<ProxyCaInfo> getProxyCaInfo() async {
+    final response = await dio.get('/api/proxy/ca/info');
+    throwIfNotOk(response);
+    return ProxyCaInfo.fromJson(responseMap(response));
+  }
+
+  Future<List<ProxyCaInfo>> getProxyCaList() async {
+    final response = await dio.get('/api/proxy/ca/list');
+    throwIfNotOk(response);
+    final raw = responseData(response);
+    if (raw is List) {
+      return raw.map((e) => ProxyCaInfo.fromJson(asMap(e))).toList();
+    }
+    return [];
+  }
+
+  Future<ProxyCaInfo> importCustomCa({
+    String name = '',
+    required String certPem,
+    String keyPem = '',
+  }) async {
+    final response = await dio.post(
+      '/api/proxy/ca/import',
+      data: {
+        'name': name,
+        'certPem': certPem,
+        'keyPem': keyPem,
+      },
+    );
+    throwIfNotOk(response);
+    return ProxyCaInfo.fromJson(responseMap(response));
+  }
+
+  Future<ProxyCaInfo> selectProxyCa(String id) async {
+    final response = await dio.post(
+      '/api/proxy/ca/select',
+      data: {'id': id},
+    );
+    throwIfNotOk(response);
+    return ProxyCaInfo.fromJson(responseMap(response));
+  }
+
+  Future<ProxyCaInfo> renameProxyCa(String id, String name) async {
+    final response = await dio.post(
+      '/api/proxy/ca/rename',
+      data: {'id': id, 'name': name},
+    );
+    throwIfNotOk(response);
+    return ProxyCaInfo.fromJson(responseMap(response));
+  }
+
+  Future<bool> deleteProxyCa(String id) async {
+    final response = await dio.delete(
+      '/api/proxy/ca',
+      queryParameters: {'id': id},
+    );
+    throwIfNotOk(response);
+    return isOk(response);
+  }
+
+  Future<ProxyCaInfo> resetDefaultCa() async {
+    final response = await dio.post('/api/proxy/ca/reset');
+    throwIfNotOk(response);
+    return ProxyCaInfo.fromJson(responseMap(response));
   }
 
   String getProxyCaDownloadUrl() {
