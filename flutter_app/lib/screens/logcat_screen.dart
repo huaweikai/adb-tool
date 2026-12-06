@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_typeahead/flutter_typeahead.dart';
 import 'package:provider/provider.dart';
 import '../design/design_tokens.dart';
@@ -15,6 +17,7 @@ import '../providers/logcat_state_provider.dart';
 import '../providers/test_config_provider.dart';
 import '../widgets/logcat/highlight_rule.dart';
 import '../widgets/logcat/logcat_list.dart';
+import '../widgets/logcat/logcat_selection.dart';
 import '../widgets/offline_guard.dart';
 
 /// Device log controls and filters. The list and toolbar subscribe to their
@@ -44,6 +47,8 @@ class _LogcatScreenState extends State<LogcatScreen> {
   late final TextEditingController _kwCtrl;
   late final TextEditingController _pkgCtrl;
   late final TextEditingController _ruleCtrl;
+  final ValueNotifier<double> _horizontalOffset = ValueNotifier<double>(0.0);
+  final ValueNotifier<int> _openFindTrigger = ValueNotifier<int>(0);
 
   // UI ephemeral — tracks which config we've already applied to the
   // filter fields, so we don't re-apply on every build.
@@ -99,12 +104,15 @@ class _LogcatScreenState extends State<LogcatScreen> {
     _tagCtrl.text = state.filter.tag;
     _kwCtrl.text = state.filter.keyword;
     _pkgCtrl.text = state.filter.packageName;
+    _horizontalOffset.value = 0.0;
     _hydratedSerial = deviceSerial;
   }
 
   @override
   void dispose() {
     _recordingInterruptedSub?.cancel();
+    _horizontalOffset.dispose();
+    _openFindTrigger.dispose();
     _tagCtrl.dispose();
     _kwCtrl.dispose();
     _pkgCtrl.dispose();
@@ -259,6 +267,24 @@ class _LogcatScreenState extends State<LogcatScreen> {
     p.clearBuffers(deviceSerial);
   }
 
+  void _filterByTag(String tag) {
+    final deviceSerial = _selectedSerial;
+    if (deviceSerial == null) return;
+    _tagCtrl.text = tag;
+    _tagCtrl.selection = TextSelection.collapsed(offset: tag.length);
+    final provider = context.read<LogcatStateProvider>();
+    final next = provider.stateFor(deviceSerial).filter.copy()..tag = tag;
+    provider.updateFilter(deviceSerial, next);
+  }
+
+  void _filterByPid(String pid) {
+    final deviceSerial = _selectedSerial;
+    if (deviceSerial == null) return;
+    context
+        .read<LogcatStateProvider>()
+        .setPackagePid(deviceSerial, pid, clearPackage: false);
+  }
+
   void _applyConfig(TestAppConfig config) {
     final deviceSerial = _selectedSerial;
     if (deviceSerial == null) return;
@@ -323,10 +349,19 @@ class _LogcatScreenState extends State<LogcatScreen> {
 
     final active = context.watch<DeviceScreenActiveScope?>()?.active ?? true;
     final logState = context.read<LogcatStateProvider>().stateFor(deviceSerial);
+    final isMacOS = defaultTargetPlatform == TargetPlatform.macOS;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: isMacOS,
+          control: !isMacOS,
+        ): () => _openFindTrigger.value++,
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
         OfflineBanner(serial: deviceSerial),
         Selector<DeviceProvider, bool>(
           selector: (_, p) => p.isDeviceConnected(deviceSerial),
@@ -349,8 +384,13 @@ class _LogcatScreenState extends State<LogcatScreen> {
             onStartRecording: _startRecording,
             onStopRecording: _stopAndPromptSave,
             onResolvePackage: _resolvePackage,
+            onOpenFind: () => _openFindTrigger.value++,
             onHighlightRulesChanged: () => setState(() => _highlightVersion++),
           ),
+        ),
+        _LogcatColumnHeader(
+          deviceSerial: deviceSerial,
+          horizontalOffset: _horizontalOffset,
         ),
         Expanded(
           child: LogcatList(
@@ -359,6 +399,10 @@ class _LogcatScreenState extends State<LogcatScreen> {
             active: active,
             highlightRules: _highlightRules,
             highlightVersion: _highlightVersion,
+            onFilterByTag: _filterByTag,
+            onFilterByPid: _filterByPid,
+            horizontalOffset: _horizontalOffset,
+            openFindTrigger: _openFindTrigger,
           ),
         ),
         _LogcatStatusBar(
@@ -367,6 +411,7 @@ class _LogcatScreenState extends State<LogcatScreen> {
           highlightRules: _highlightRules,
         ),
       ],
+      ),
     );
   }
 
@@ -416,6 +461,7 @@ class _LogcatToolbar extends StatelessWidget {
     required this.onStartRecording,
     required this.onStopRecording,
     required this.onResolvePackage,
+    required this.onOpenFind,
     required this.onHighlightRulesChanged,
   });
 
@@ -437,6 +483,7 @@ class _LogcatToolbar extends StatelessWidget {
   final VoidCallback onStartRecording;
   final VoidCallback onStopRecording;
   final VoidCallback onResolvePackage;
+  final VoidCallback onOpenFind;
   final VoidCallback onHighlightRulesChanged;
 
   @override
@@ -500,8 +547,11 @@ class _LogcatToolbar extends StatelessWidget {
               _sep(ctx),
               _buildHighlightRulesButton(ctx),
               _sep(ctx),
+              _buildFindButton(ctx),
               _buildAutoScrollToggle(),
               _buildSoftWrapToggle(ctx),
+              _buildCompactTimeToggle(ctx),
+              _buildFontSizeControls(ctx),
               _buildHistoryMenu(ctx, snap.historyLimit),
             ],
           ),
@@ -598,20 +648,37 @@ class _LogcatToolbar extends StatelessWidget {
 
   Widget _buildTagFilter(BuildContext ctx) {
     return SizedBox(
-      width: 120,
-      child: TextField(
-        controller: tagCtrl,
-        onChanged: (v) =>
-            ctx.read<LogcatStateProvider>().updateField(deviceSerial, tag: v),
-        decoration: InputDecoration(
-          labelText: tr('tag'),
-          labelStyle: const TextStyle(fontSize: 11),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-          border: const OutlineInputBorder(
-              borderRadius: BorderRadius.all(Radius.circular(6))),
+      width: 132,
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: tagCtrl,
+        builder: (_, value, __) => TextField(
+          controller: tagCtrl,
+          onChanged: (v) =>
+              ctx.read<LogcatStateProvider>().updateField(deviceSerial, tag: v),
+          decoration: InputDecoration(
+            labelText: tr('tag'),
+            labelStyle: const TextStyle(fontSize: 11),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            border: const OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(6))),
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close, size: 14),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 24, minHeight: 24),
+                    onPressed: () {
+                      tagCtrl.clear();
+                      ctx
+                          .read<LogcatStateProvider>()
+                          .updateField(deviceSerial, tag: '');
+                    },
+                  ),
+          ),
+          style: const TextStyle(fontSize: 12),
         ),
-        style: const TextStyle(fontSize: 12),
       ),
     );
   }
@@ -654,21 +721,38 @@ class _LogcatToolbar extends StatelessWidget {
 
   Widget _buildKeywordFilter(BuildContext ctx) {
     return SizedBox(
-      width: 130,
-      child: TextField(
-        controller: kwCtrl,
-        onChanged: (v) => ctx
-            .read<LogcatStateProvider>()
-            .updateField(deviceSerial, keyword: v),
-        decoration: InputDecoration(
-          labelText: tr('keyword'),
-          labelStyle: const TextStyle(fontSize: 11),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-          border: const OutlineInputBorder(
-              borderRadius: BorderRadius.all(Radius.circular(6))),
+      width: 150,
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: kwCtrl,
+        builder: (_, value, __) => TextField(
+          controller: kwCtrl,
+          onChanged: (v) => ctx
+              .read<LogcatStateProvider>()
+              .updateField(deviceSerial, keyword: v),
+          decoration: InputDecoration(
+            labelText: tr('keyword'),
+            labelStyle: const TextStyle(fontSize: 11),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            border: const OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(6))),
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close, size: 14),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 24, minHeight: 24),
+                    onPressed: () {
+                      kwCtrl.clear();
+                      ctx
+                          .read<LogcatStateProvider>()
+                          .updateField(deviceSerial, keyword: '');
+                    },
+                  ),
+          ),
+          style: const TextStyle(fontSize: 12),
         ),
-        style: const TextStyle(fontSize: 12),
       ),
     );
   }
@@ -701,6 +785,12 @@ class _LogcatToolbar extends StatelessWidget {
     );
   }
 
+  Widget _buildFindButton(BuildContext context) => IconButton(
+        tooltip: '${tr('logcatFind')} (Ctrl/Cmd+F)',
+        icon: const Icon(Icons.search, size: 18),
+        onPressed: onOpenFind,
+      );
+
   Widget _buildAutoScrollToggle() => ValueListenableBuilder<bool>(
         valueListenable: followLatest,
         builder: (_, following, child) => IconButton(
@@ -726,6 +816,75 @@ class _LogcatToolbar extends StatelessWidget {
               context.read<LogcatStateProvider>().setSoftWrap(!enabled),
         ),
       );
+
+  Widget _buildCompactTimeToggle(BuildContext context) {
+    final provider = context.read<LogcatStateProvider>();
+    return ValueListenableBuilder<bool>(
+      valueListenable: provider.compactTime,
+      builder: (_, compact, __) => IconButton(
+        tooltip: tr(compact ? 'logcatFullTime' : 'logcatCompactTime'),
+        isSelected: compact,
+        icon: const Icon(Icons.schedule, size: 18),
+        selectedIcon: Icon(Icons.schedule,
+            size: 18, color: Theme.of(context).colorScheme.primary),
+        onPressed: () => provider.setCompactTime(!compact),
+      ),
+    );
+  }
+
+  Widget _buildFontSizeControls(BuildContext context) {
+    final provider = context.read<LogcatStateProvider>();
+    const options = LogcatStateProvider.fontSizeOptions;
+    return ValueListenableBuilder<double>(
+      valueListenable: provider.fontSize,
+      builder: (ctx, size, __) {
+        final idx = options.indexOf(size);
+        final canDec = idx > 0;
+        final canInc = idx >= 0 && idx < options.length - 1;
+        final semantic = AppSemanticColors.of(ctx);
+        return Container(
+          height: 30,
+          decoration: BoxDecoration(
+            color: semantic.surfaceSubtle,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            border: Border.all(color: semantic.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: tr('logcatFontSmaller'),
+                icon: const Icon(Icons.remove, size: 14),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 28),
+                onPressed: canDec
+                    ? () => provider.setFontSize(options[idx - 1])
+                    : null,
+              ),
+              Text(
+                '${size.toInt()}px',
+                style: TextStyle(
+                  fontSize: AppFontSize.sm,
+                  fontFamily: AppFontFamily.mono,
+                  fontFamilyFallback: AppFontFamily.monoFallback,
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              IconButton(
+                tooltip: tr('logcatFontLarger'),
+                icon: const Icon(Icons.add, size: 14),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 28),
+                onPressed: canInc
+                    ? () => provider.setFontSize(options[idx + 1])
+                    : null,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   Widget _buildHistoryMenu(BuildContext context, int limit) =>
       PopupMenuButton<int>(
@@ -952,9 +1111,118 @@ class _ToolbarSnapshot {
       );
 }
 
+/// Aligned column header bar above LogcatList, horizontally synced with
+/// [LogcatList] in compact mode and scaled with [LogcatColumnMetrics].
+class _LogcatColumnHeader extends StatelessWidget {
+  const _LogcatColumnHeader({
+    required this.deviceSerial,
+    required this.horizontalOffset,
+  });
+
+  final String deviceSerial;
+  final ValueNotifier<double> horizontalOffset;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    final provider = context.read<LogcatStateProvider>();
+    final labelStyle = TextStyle(
+      fontSize: AppFontSize.sm,
+      fontWeight: FontWeight.w600,
+      fontFamily: AppFontFamily.mono,
+      fontFamilyFallback: AppFontFamily.monoFallback,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        provider.fontSize,
+        provider.compactTime,
+        horizontalOffset,
+      ]),
+      builder: (_, __) {
+        final m = LogcatColumnMetrics.forFont(
+          provider.fontSize.value,
+          provider.compactTime.value,
+        );
+        return Container(
+          height: 24,
+          decoration: BoxDecoration(
+            color: semantic.surfaceSubtle,
+            border: Border(bottom: BorderSide(color: semantic.borderSubtle)),
+          ),
+          child: ClipRect(
+            child: Transform.translate(
+              offset: Offset(-horizontalOffset.value, 0),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const NeverScrollableScrollPhysics(),
+                child: Padding(
+                  // 3px left border + 4px left padding matching _LogRow.
+                  padding: const EdgeInsets.only(left: 7, right: 16),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Tooltip(
+                        message: tr('logcatDragSelectHint'),
+                        child: SizedBox(
+                          width: m.checkboxWidth,
+                          child: Center(
+                            child: Icon(
+                              Icons.checklist_rtl,
+                              size: 12,
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.65),
+                            ),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: m.timeWidth,
+                        child: Text(tr('logcatColTime'),
+                            style: labelStyle,
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                      SizedBox(width: m.gap),
+                      SizedBox(
+                        width: m.tagWidth,
+                        child: Text(tr('logcatColTag'),
+                            style: labelStyle,
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                      SizedBox(width: m.gap),
+                      SizedBox(
+                        width: m.pidWidth,
+                        child: Text(tr('logcatColPid'),
+                            style: labelStyle,
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                      SizedBox(width: m.gap),
+                      SizedBox(
+                        width: m.levelWidth,
+                        child: Center(
+                          child: Text(tr('logcatColLevel'),
+                              style: labelStyle,
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                      SizedBox(width: m.gap),
+                      Text(tr('logcatColMessage'), style: labelStyle),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Status bar region. Subscribes only to streaming / paused / WS
-/// connected / displayed length / package PID — typical stream-batch
-/// notifies don't change any of these, so the row does not rebuild.
+/// connected / displayed length / level counts / package PID.
 class _LogcatStatusBar extends StatelessWidget {
   const _LogcatStatusBar({
     required this.deviceSerial,
@@ -966,9 +1234,18 @@ class _LogcatStatusBar extends StatelessWidget {
   final bool active;
   final List<HighlightRule> highlightRules;
 
+  void _toggleQuickLevel(BuildContext context, String level, String current) {
+    final provider = context.read<LogcatStateProvider>();
+    final nextPrio = current == level ? '' : level;
+    final next = provider.stateFor(deviceSerial).filter.copy()
+      ..priority = nextPrio;
+    provider.updateFilter(deviceSerial, next);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final device = context.read<LogcatStateProvider>().stateFor(deviceSerial);
     return Selector<LogcatStateProvider, _StatusSnapshot>(
       selector: (_, p) {
@@ -978,7 +1255,10 @@ class _LogcatStatusBar extends StatelessWidget {
           paused: s.paused,
           wsConnected: s.wsConnected,
           displayedCount: active ? s.displayed.length : 0,
+          errorCount: active ? s.displayed.errorCount : 0,
+          warningCount: active ? s.displayed.warningCount : 0,
           evictedCount: active ? s.evictedRows : 0,
+          priority: s.filter.priority,
           packagePid: s.packagePid,
         );
       },
@@ -988,7 +1268,7 @@ class _LogcatStatusBar extends StatelessWidget {
             : snap.streaming
                 ? tr('streaming')
                 : tr('idle');
-        final wsColor = snap.wsConnected ? Colors.green : Colors.red;
+        final wsColor = snap.wsConnected ? semantic.success : semantic.danger;
         final activeRules = highlightRules.where((r) => r.enabled).length;
         return Container(
           height: 28,
@@ -1000,16 +1280,45 @@ class _LogcatStatusBar extends StatelessWidget {
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration:
+                    BoxDecoration(shape: BoxShape.circle, color: wsColor),
+              ),
+              const SizedBox(width: 6),
               Text('${tr('status')}: $statusStr',
                   style: const TextStyle(fontSize: 11)),
-              const SizedBox(width: 16),
+              const SizedBox(width: 14),
               Text('${tr('lines')}: ${snap.displayedCount}',
-                  style: const TextStyle(fontSize: 11)),
-              const SizedBox(width: 16),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
+                  )),
+              if (snap.errorCount > 0 || snap.priority == 'E') ...[
+                const SizedBox(width: 10),
+                _levelStatPill(
+                  label: 'E:${snap.errorCount}',
+                  color: semantic.danger,
+                  active: snap.priority == 'E',
+                  onTap: () => _toggleQuickLevel(ctx, 'E', snap.priority),
+                ),
+              ],
+              if (snap.warningCount > 0 || snap.priority == 'W') ...[
+                const SizedBox(width: 6),
+                _levelStatPill(
+                  label: 'W:${snap.warningCount}',
+                  color: semantic.warning,
+                  active: snap.priority == 'W',
+                  onTap: () => _toggleQuickLevel(ctx, 'W', snap.priority),
+                ),
+              ],
+              const SizedBox(width: 14),
               if (snap.evictedCount > 0) ...[
                 Text(tr('logcatEvictedRows', {'count': '${snap.evictedCount}'}),
                     style: const TextStyle(fontSize: 11)),
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
               ],
               if (active)
                 ValueListenableBuilder<int>(
@@ -1029,23 +1338,66 @@ class _LogcatStatusBar extends StatelessWidget {
                 ),
               Text('${tr('highlightRules')}: $activeRules',
                   style: const TextStyle(fontSize: 11)),
-              const SizedBox(width: 16),
-              Container(
-                width: 8,
-                height: 8,
-                decoration:
-                    BoxDecoration(shape: BoxShape.circle, color: wsColor),
-              ),
               if (snap.packagePid != null) ...[
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
                 Text('${tr('pid')}: ${snap.packagePid}',
                     style: TextStyle(
-                        fontSize: 11, color: theme.colorScheme.primary)),
+                      fontSize: 11,
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
+                      color: theme.colorScheme.primary,
+                    )),
               ],
+              ValueListenableBuilder<bool>(
+                valueListenable: device.softWrap,
+                builder: (_, wrap, __) => wrap
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(left: 16),
+                        child: Text(
+                          tr('logcatShiftWheelHint'),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: theme.colorScheme.onSurfaceVariant
+                                .withValues(alpha: 0.75),
+                          ),
+                        ),
+                      ),
+              ),
             ]),
           ),
         );
       },
+    );
+  }
+
+  Widget _levelStatPill({
+    required String label,
+    required Color color,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.xs),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: active ? color : color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(AppRadius.xs),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            fontFamily: AppFontFamily.mono,
+            fontFamilyFallback: AppFontFamily.monoFallback,
+            color: active ? Colors.white : color,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1057,7 +1409,10 @@ class _StatusSnapshot {
     required this.paused,
     required this.wsConnected,
     required this.displayedCount,
+    required this.errorCount,
+    required this.warningCount,
     required this.evictedCount,
+    required this.priority,
     required this.packagePid,
   });
 
@@ -1065,7 +1420,10 @@ class _StatusSnapshot {
   final bool paused;
   final bool wsConnected;
   final int displayedCount;
+  final int errorCount;
+  final int warningCount;
   final int evictedCount;
+  final String priority;
   final String? packagePid;
 
   @override
@@ -1076,12 +1434,24 @@ class _StatusSnapshot {
           other.paused == paused &&
           other.wsConnected == wsConnected &&
           other.displayedCount == displayedCount &&
+          other.errorCount == errorCount &&
+          other.warningCount == warningCount &&
           other.evictedCount == evictedCount &&
+          other.priority == priority &&
           other.packagePid == packagePid);
 
   @override
   int get hashCode => Object.hash(
-      streaming, paused, wsConnected, displayedCount, evictedCount, packagePid);
+        streaming,
+        paused,
+        wsConnected,
+        displayedCount,
+        errorCount,
+        warningCount,
+        evictedCount,
+        priority,
+        packagePid,
+      );
 }
 
 /// Tiny red blinking dot used as the recording-active indicator in the

@@ -37,14 +37,24 @@ class LogcatLines {
   final ListQueue<LogcatLine> _lines = ListQueue();
   final ListQueue<LogcatLine> _widest = ListQueue();
   int _removed = 0;
+  int _errorCount = 0;
+  int _warningCount = 0;
 
   int get removed => _removed;
   int get length => _lines.length;
+  int get errorCount => _errorCount;
+  int get warningCount => _warningCount;
   int get widestColumns => _widest.isEmpty ? 0 : _widest.first.columns;
   LogcatLine operator [](int index) => _lines.elementAt(index);
 
   void _add(LogcatLine line) {
     _lines.addLast(line);
+    final prio = line.entry.priority;
+    if (prio == 'E' || prio == 'F') {
+      _errorCount++;
+    } else if (prio == 'W') {
+      _warningCount++;
+    }
     while (_widest.isNotEmpty && _widest.last.columns <= line.columns) {
       _widest.removeLast();
     }
@@ -54,12 +64,20 @@ class LogcatLines {
   void _removeFirst() {
     final line = _lines.removeFirst();
     _removed++;
+    final prio = line.entry.priority;
+    if (prio == 'E' || prio == 'F') {
+      if (_errorCount > 0) _errorCount--;
+    } else if (prio == 'W') {
+      if (_warningCount > 0) _warningCount--;
+    }
     if (identical(line, _widest.first)) _widest.removeFirst();
   }
 
   void _clear() {
     _lines.clear();
     _widest.clear();
+    _errorCount = 0;
+    _warningCount = 0;
   }
 
   bool containsId(int id) {
@@ -85,7 +103,9 @@ class LogcatLines {
   LogcatLines snapshot() => LogcatLines()
     .._lines.addAll(_lines)
     .._widest.addAll(_widest)
-    .._removed = _removed;
+    .._removed = _removed
+    .._errorCount = _errorCount
+    .._warningCount = _warningCount;
 }
 
 /// Per-device log history, filter and stream state.
@@ -120,6 +140,7 @@ class LogcatDeviceState {
   int get filterRevision => _filterRevision;
   int get historyLimit => _historyLimit;
   int get evictedRows => _evicted;
+  String get appliedKeyword => _appliedFilter.keyword;
 
   final followLatest = ValueNotifier(true);
   final ValueNotifier<bool> softWrap;
@@ -262,6 +283,11 @@ class LogcatStateProvider extends ChangeNotifier {
       _historyLimit = savedLimit!;
     }
     _softWrap = preferences?.getBool(_wrapKey) ?? false;
+    final savedFont = preferences?.getDouble(_fontSizeKey);
+    if (savedFont != null && fontSizeOptions.contains(savedFont)) {
+      fontSize.value = savedFont;
+    }
+    compactTime.value = preferences?.getBool(_compactTimeKey) ?? true;
     // When a device goes offline, any in-flight local recording is dead —
     // the adb logcat subprocess on the host lost its upstream pipe. Best-
     // effort stop so the UI state doesn't get stuck in "recording" limbo
@@ -302,9 +328,33 @@ class LogcatStateProvider extends ChangeNotifier {
   final Map<String, Timer> _batchTimers = {};
   static const _historyLimitKey = 'logcat.historyLines';
   static const _wrapKey = 'logcat.softWrap';
+  static const _fontSizeKey = 'logcat.fontSize';
+  static const _compactTimeKey = 'logcat.compactTime';
+  static const fontSizeOptions = [10.0, 11.0, 12.0, 13.0, 14.0, 16.0];
   final SharedPreferences? _preferences;
   int _historyLimit = LogcatDeviceState.defaultHistoryLines;
   bool _softWrap = false;
+  final ValueNotifier<double> fontSize = ValueNotifier<double>(12.0);
+  final ValueNotifier<bool> compactTime = ValueNotifier<bool>(true);
+
+  void setFontSize(double size) {
+    final clamped = size.clamp(fontSizeOptions.first, fontSizeOptions.last);
+    if (fontSize.value == clamped) return;
+    fontSize.value = clamped;
+    final preferences = _preferences;
+    if (preferences != null) {
+      unawaited(preferences.setDouble(_fontSizeKey, clamped));
+    }
+  }
+
+  void setCompactTime(bool compact) {
+    if (compactTime.value == compact) return;
+    compactTime.value = compact;
+    final preferences = _preferences;
+    if (preferences != null) {
+      unawaited(preferences.setBool(_compactTimeKey, compact));
+    }
+  }
 
   void setHistoryLimit(int limit) {
     if (!LogcatDeviceState.historyOptions.contains(limit)) return;
@@ -587,6 +637,8 @@ class LogcatStateProvider extends ChangeNotifier {
       state.softWrap.dispose();
       state.unseenRows.dispose();
     }
+    fontSize.dispose();
+    compactTime.dispose();
     _logSubs.clear();
     _connSubs.clear();
     _filterDebounce.clear();

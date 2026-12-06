@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:adb_tool/i18n.dart';
 import 'package:adb_tool/models/device.dart';
 import 'package:adb_tool/providers/device_provider.dart';
 import 'package:adb_tool/providers/logcat_state_provider.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:adb_tool/services/log_stream.dart';
 import 'package:adb_tool/widgets/logcat/logcat_list.dart';
+import 'package:adb_tool/widgets/logcat/logcat_selection.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -415,6 +417,167 @@ void main() {
     expect(fixture.state.displayed.length, 110);
     await fixture.show();
     expect(fixture.atBottom('line 109'), isTrue);
+  });
+
+  test('tracks error/warning counts in O(1) and pretty-prints embedded JSON',
+      () {
+    final state = LogcatDeviceState(serial: 'device', historyLimit: 3);
+    state.filter.priority = 'V';
+    state.refreshDisplayed();
+    state.enqueue([
+      LogEntry.parse('12-06 20:00:00.001 100 100 E Net: failed'),
+      LogEntry.parse('12-06 20:00:00.002 100 100 W Net: retry'),
+      LogEntry.parse('12-06 20:00:00.003 100 100 I Net: ok'),
+    ]);
+    state.flushPending();
+    expect(state.displayed.errorCount, 1);
+    expect(state.displayed.warningCount, 1);
+
+    // FIFO eviction removes the oldest E line and decrements errorCount.
+    state.enqueue([
+      LogEntry.parse('12-06 20:00:00.004 100 100 F Crash: fatal'),
+    ]);
+    state.flushPending();
+    expect(state.displayed.errorCount, 1);
+    expect(state.displayed.warningCount, 1);
+
+    final pretty =
+        tryExtractPrettyJson('Response body: {"code":200,"items":[1,2]}');
+    expect(pretty, isNotNull);
+    expect(pretty, contains('"code": 200'));
+    expect(tryExtractPrettyJson('plain log without json'), isNull);
+  });
+
+  testWidgets(
+      'supports Shift+click range selection and batch copy via floating bar',
+      (tester) async {
+    setLang('en');
+    addTearDown(() => setLang('zh'));
+
+    final fixture = _Fixture(tester, wrap: false);
+    String? clipboard;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    await fixture.show();
+    await fixture.add(0, 20);
+
+    // Click line 10 as anchor.
+    await tester.tap(find.text('line 10'));
+    await tester.pumpAndSettle();
+    expect(clipboard, 'line 10');
+    expect(find.textContaining('1 line selected'), findsOneWidget);
+
+    // Hold Shift and click line 13 to select lines 10..13 (4 lines).
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(find.text('line 13'));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('4 lines selected'), findsOneWidget);
+
+    // Click floating Copy button -> copies all 4 lines in chronological order.
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    expect(clipboard, 'line 10\nline 11\nline 12\nline 13');
+
+    // Escape clears selection.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('4 lines selected'), findsNothing);
+  });
+
+  testWidgets('floating jump-to-bottom pill resumes live following',
+      (tester) async {
+    setLang('en');
+    addTearDown(() => setLang('zh'));
+
+    final fixture = _Fixture(tester, wrap: false);
+    await fixture.show();
+    await fixture.add(0, 100);
+
+    // Scroll upward to detach followLatest.
+    await fixture.wheel(-80);
+    expect(fixture.follow.value, isFalse);
+    await fixture.add(100, 5);
+    expect(find.text('5 new lines · Go to end'), findsOneWidget);
+
+    // Tap the floating pill to jump back to live tail.
+    await tester.tap(find.text('5 new lines · Go to end'));
+    await tester.pumpAndSettle();
+    expect(fixture.follow.value, isTrue);
+    expect(fixture.atBottom('line 104'), isTrue);
+  });
+
+  testWidgets('in-page Ctrl+F find jumps between matches while keeping context',
+      (tester) async {
+    setLang('en');
+    addTearDown(() => setLang('zh'));
+
+    final findTrigger = ValueNotifier<int>(0);
+    addTearDown(findTrigger.dispose);
+    final fixture = _Fixture(tester, wrap: false);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: fixture.provider,
+        child: MaterialApp(
+          home: Scaffold(
+            body: LogcatList(
+              deviceSerial: 'device',
+              active: true,
+              highlightRules: const [],
+              highlightVersion: 0,
+              openFindTrigger: findTrigger,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Feed 150 lines where line 10 and line 140 contain "TARGET".
+    fixture.stream.logs.add(List.generate(150, (i) {
+      final raw = (i == 10 || i == 140) ? 'line $i TARGET boom' : 'line $i';
+      return LogEntry(raw: raw, message: raw);
+    }));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.pumpAndSettle();
+
+    // Open in-page find bar and search "target".
+    findTrigger.value++;
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'target');
+    await tester.pumpAndSettle();
+
+    // All 150 lines remain (context preserved), and 2 matches are found.
+    expect(fixture.state.displayed.length, 150);
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(fixture.follow.value, isFalse);
+
+    // Step to previous match -> jumps way up to line 10!
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    // Matched line is rendered with inline amber highlight via Text.rich.
+    expect(find.text('line 10 TARGET boom', findRichText: true), findsOneWidget);
+    // Surrounding context lines are still visible right next to the match!
+    expect(find.text('line 9', findRichText: true), findsOneWidget);
+    expect(find.text('line 11', findRichText: true), findsOneWidget);
+
+    // Close find bar.
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsNothing);
   });
 }
 
