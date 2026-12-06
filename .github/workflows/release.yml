@@ -37,7 +37,7 @@ jobs:
           path: adb_tool_app/app/build/outputs/apk/**/release/*.apk
 
   macos-arm64:
-    runs-on: macos-14
+    runs-on: macos-15
     needs: android
     steps:
       - uses: actions/checkout@v7
