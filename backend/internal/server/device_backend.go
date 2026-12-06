@@ -41,7 +41,8 @@ const (
 	capabilityScreenMirror  DeviceCapability = "screenMirror"
 	capabilityScreenshot    DeviceCapability = "screenshot"
 	capabilityCrashReports  DeviceCapability = "crashReports"
-	capabilityIOSLiveLogs   DeviceCapability = "iosLiveLogs"
-	capabilityIOSPcap       DeviceCapability = "iosPcap"
-	capabilityNetworkProxy  DeviceCapability = "networkProxy"
+	capabilityIOSLiveLogs    DeviceCapability = "iosLiveLogs"
+	capabilityIOSPcap        DeviceCapability = "iosPcap"
+	capabilityNetworkProxy   DeviceCapability = "networkProxy"
+	capabilityAndroidCrashes DeviceCapability = "androidCrashes"
 )

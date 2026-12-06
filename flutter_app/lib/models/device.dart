@@ -11,6 +11,7 @@ enum DeviceCapability {
   screenMirror,
   screenshot,
   crashReports,
+  androidCrashes,
   iosLiveLogs,
   iosPcap,
   networkProxy;
@@ -20,6 +21,7 @@ enum DeviceCapability {
     deviceStatus,
     deviceInfo,
     liveLogs,
+    androidCrashes,
     files,
     apps,
     clipboard,

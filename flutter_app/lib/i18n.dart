@@ -36,6 +36,7 @@ part 'i18n/emulator.dart';
 part 'i18n/view_hierarchy.dart';
 part 'i18n/ios_pcap.dart';
 part 'i18n/network_proxy.dart';
+part 'i18n/android_crash.dart';
 
 String _lang = 'zh';
 
@@ -59,6 +60,7 @@ const _loc = <String, Map<String, String>>{
     ..._locViewHierarchyZh,
     ..._locIosPcapZh,
     ..._locNetworkProxyZh,
+    ..._locAndroidCrashZh,
   },
   'en': {
     ..._locCommonEn,
@@ -79,6 +81,7 @@ const _loc = <String, Map<String, String>>{
     ..._locViewHierarchyEn,
     ..._locIosPcapEn,
     ..._locNetworkProxyEn,
+    ..._locAndroidCrashEn,
   },
 };
 

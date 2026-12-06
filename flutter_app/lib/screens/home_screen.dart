@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../db/database.dart';
 import '../models/device.dart';
+import '../models/android_crash.dart';
 import '../services/api_client.dart';
 import '../services/device_stream.dart';
 import '../providers/theme_provider.dart';
@@ -18,6 +19,7 @@ import '../providers/locale_provider.dart';
 import '../providers/test_session_provider.dart';
 import '../providers/emulator_engine_provider.dart';
 import '../providers/emulator_java_provider.dart';
+import '../providers/android_crash_watcher_provider.dart';
 import '../i18n.dart';
 import '../design/design_tokens.dart';
 import '../widgets/recording_fab.dart';
@@ -26,6 +28,7 @@ import 'ios_crash_reports_screen.dart';
 import 'ios_logs_screen.dart';
 import 'ios_pcap_screen.dart';
 import 'logcat_screen.dart';
+import 'android_crash_logs_screen.dart';
 import 'file_browser_screen.dart';
 import 'app_manager_screen.dart';
 import 'device_info_screen.dart';
@@ -46,6 +49,7 @@ import 'network_proxy_screen.dart';
 enum NavItem {
   status(DeviceCapability.deviceStatus),
   logcat(DeviceCapability.liveLogs),
+  androidCrashes(DeviceCapability.androidCrashes),
   files(DeviceCapability.files),
   apps(DeviceCapability.apps),
   info(DeviceCapability.deviceInfo),
@@ -77,6 +81,8 @@ enum NavItem {
 const _navConfig = {
   NavItem.status: _NavConfig(Icons.phone_android, 'status'),
   NavItem.logcat: _NavConfig(Icons.list_alt, 'logcat'),
+  NavItem.androidCrashes:
+      _NavConfig(Icons.bug_report_outlined, 'androidCrashLogs'),
   NavItem.files: _NavConfig(Icons.folder_open, 'files'),
   NavItem.apps: _NavConfig(Icons.android, 'apps'),
   NavItem.info: _NavConfig(Icons.info_outline, 'info'),
@@ -180,6 +186,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final DeviceStreamService _deviceStream = DeviceStreamService();
+  StreamSubscription<AndroidCrashRecord>? _crashToastSub;
 
   final Set<String> _expandedSerials = {};
   final Map<String, _CachedScreen> _screens = {};
@@ -205,6 +212,136 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _restoreState();
     _connectDeviceStream();
+    _initCrashWatcher();
+  }
+
+  void _initCrashWatcher() {
+    AndroidCrashWatcherProvider? watcher;
+    try {
+      watcher = context.read<AndroidCrashWatcherProvider>();
+    } catch (_) {
+      return;
+    }
+    _crashToastSub = watcher.onCrashDetected.listen(_handleCrashDetected);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      watcher?.start();
+    });
+  }
+
+  void _handleCrashDetected(AndroidCrashRecord rec) {
+    if (!mounted) return;
+    AndroidCrashWatcherProvider? watcher;
+    try {
+      watcher = context.read<AndroidCrashWatcherProvider>();
+    } catch (_) {
+      return;
+    }
+
+    // Match against SavedDevice so wireless devices (whose adbSerial is ip:port
+    // while SavedDevice.serial is ro.serialno) jump to the right sidebar row.
+    final dp = context.read<DeviceProvider>();
+    final matched = dp.savedDevices
+        .where((d) => rec.matchesDevice(d.serial))
+        .firstOrNull;
+    final targetSerial = matched?.serial ?? rec.serial;
+    final deviceLabel = matched?.displayName ??
+        (rec.serial.isNotEmpty ? rec.serial : rec.adbSerial);
+
+    // If the user is already viewing this device's crash screen, clear unread
+    // and skip the floating toast to avoid noise.
+    if (_activeKey == '${targetSerial}_${NavItem.androidCrashes.name}') {
+      watcher.markReadFor(targetSerial);
+      if (rec.serial != targetSerial) {
+        watcher.markReadFor(rec.serial);
+      }
+      return;
+    }
+
+    if (!watcher.toastEnabled) return;
+
+    final semantic = AppSemanticColors.of(context);
+    final title = tr('androidCrash.toastTitle', {
+      'kind': rec.type.badgeLabel,
+      'device': deviceLabel,
+    });
+    final appFrame = rec.primaryAppFrame;
+    final subtitleParts = <String>[
+      if (rec.packageName.isNotEmpty) rec.packageName,
+      if (appFrame != null) appFrame,
+      if (rec.summary.isNotEmpty) rec.summary,
+    ];
+    final subtitle = subtitleParts.join(' · ');
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final toastWidth = (screenWidth - 48).clamp(280.0, 540.0);
+
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        width: toastWidth,
+        elevation: 6,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
+        backgroundColor: semantic.danger,
+        duration: const Duration(seconds: 6),
+        content: Row(
+          children: [
+            const Icon(
+              Icons.bug_report_outlined,
+              color: Colors.white,
+              size: 20,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: AppFontSize.body,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        subtitle,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          fontSize: AppFontSize.md,
+                          fontFamily: AppFontFamily.mono,
+                          fontFamilyFallback: AppFontFamily.monoFallback,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        action: targetSerial.isNotEmpty
+            ? SnackBarAction(
+                label: tr('androidCrash.toastView'),
+                textColor: Colors.white,
+                onPressed: () =>
+                    _navigateTo(targetSerial, NavItem.androidCrashes),
+              )
+            : null,
+      ),
+    );
   }
 
   void _connectDeviceStream() {
@@ -260,6 +397,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _crashToastSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     final dp = context.read<DeviceProvider>();
     dp.disconnectDeviceStream();
@@ -321,6 +459,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           screen = const DeviceStatusScreen();
         case NavItem.logcat:
           screen = const LogcatScreen();
+        case NavItem.androidCrashes:
+          screen = const AndroidCrashLogsScreen();
         case NavItem.files:
           screen = const FileBrowserScreen();
         case NavItem.apps:
@@ -359,6 +499,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Also expand the device in the sidebar so the user can see where they are.
     if (!_expandedSerials.contains(serial)) {
       _expandedSerials.add(serial);
+    }
+    if (item == NavItem.androidCrashes) {
+      try {
+        context.read<AndroidCrashWatcherProvider>().markReadFor(serial);
+      } catch (_) {}
     }
     setState(() => _activeKey = key);
     _persistState();
@@ -1861,8 +2006,46 @@ class _DeviceTreeArea extends StatelessWidget {
                   maxLines: 1,
                 ),
               ),
+              if (item == NavItem.androidCrashes)
+                _CrashUnreadBadge(serial: d.serial),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CrashUnreadBadge extends StatelessWidget {
+  final String serial;
+
+  const _CrashUnreadBadge({required this.serial});
+
+  @override
+  Widget build(BuildContext context) {
+    int unread = 0;
+    try {
+      unread = context.select<AndroidCrashWatcherProvider, int>(
+        (w) => w.unreadCountFor(serial),
+      );
+    } catch (_) {
+      return const SizedBox.shrink();
+    }
+    if (unread <= 0) return const SizedBox.shrink();
+    final semantic = AppSemanticColors.of(context);
+    return Container(
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: semantic.danger,
+        borderRadius: BorderRadius.circular(AppRadius.full),
+      ),
+      child: Text(
+        unread > 99 ? '99+' : '$unread',
+        style: const TextStyle(
+          fontSize: 9,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
         ),
       ),
     );

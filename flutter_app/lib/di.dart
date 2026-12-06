@@ -38,6 +38,7 @@ import 'providers/logcat_state_provider.dart';
 import 'providers/mirror_state_provider.dart';
 import 'providers/recording_settings_provider.dart';
 import 'providers/scrcpy_record_state_provider.dart';
+import 'providers/android_crash_watcher_provider.dart';
 import 'services/api_client.dart';
 import 'services/log_stream.dart';
 
@@ -115,6 +116,8 @@ Future<void> setupDependencies() async {
     EmulatorInstanceProvider(api: getIt<ApiClient>()),
   );
 
+  final prefs = await SharedPreferences.getInstance();
+
   // LogcatStateProvider needs LogStreamService + ApiClient (for the
   // save-to-local recording endpoint) + DeviceProvider (to auto-stop
   // in-flight recordings when their target device goes offline).
@@ -123,7 +126,16 @@ Future<void> setupDependencies() async {
       getIt<LogStreamService>(),
       getIt<ApiClient>(),
       getIt<DeviceProvider>(),
-      preferences: await SharedPreferences.getInstance(),
+      preferences: prefs,
+    ),
+  );
+
+  // AndroidCrashWatcherProvider manages the global /ws/crashes stream,
+  // persisted crash list, unread badge counts, and user watch/toast toggles.
+  getIt.registerSingleton<AndroidCrashWatcherProvider>(
+    AndroidCrashWatcherProvider(
+      getIt<ApiClient>(),
+      preferences: prefs,
     ),
   );
 
@@ -190,6 +202,8 @@ List<SingleChildWidget> get dependencyProviders => [
           value: getIt<RecordingSettingsProvider>()),
       ChangeNotifierProvider<ScrcpyRecordStateProvider>.value(
           value: getIt<ScrcpyRecordStateProvider>()),
+      ChangeNotifierProvider<AndroidCrashWatcherProvider>.value(
+          value: getIt<AndroidCrashWatcherProvider>()),
     ];
 
 /// Dispose all singletons. Call only in integration tests.

@@ -33,7 +33,7 @@ var adbCapabilities = []DeviceCapability{
 	capabilityDeviceStatus, capabilityDeviceInfo, capabilityLiveLogs,
 	capabilityFiles, capabilityApps, capabilityClipboard, capabilityViewHierarchy,
 	capabilityAdbCommands, capabilityTestSession, capabilityScreenMirror,
-	capabilityScreenshot, capabilityNetworkProxy,
+	capabilityScreenshot, capabilityNetworkProxy, capabilityAndroidCrashes,
 }
 
 func (m *AdbManager) Devices() ([]Device, error) {

@@ -43,6 +43,11 @@ type Server struct {
 	// save-to-local-file UI flow (vs. the test-session singleton above).
 	localRecorder *LocalRecorder
 
+	// crashWatcher runs a lightweight crash-focused logcat stream per online
+	// Android device, auto-saving crash logs to ~/.adb-tool/crashes and
+	// broadcasting events over /ws/crashes.
+	crashWatcher *AndroidCrashWatcher
+
 	// AdbEventStream maintains a persistent TCP connection to the adb
 	// server's host:track-devices, surfacing device-list deltas.
 	eventStream  *AdbEventStream
@@ -92,11 +97,15 @@ func New(adbPath string, webFS fs.FS, clipboardApk []byte, scrcpyFS embed.FS) *S
 		},
 	}
 
-	// Wire device add/remove → fan-out to connected /ws/devices clients.
+	// Wire device add/remove → fan-out to connected /ws/devices clients
+	// and reconcile lightweight Android crash watchers.
 	eventStream := NewAdbEventStream(0, func(change trackDeviceChange) {
 		Log.Add("event-stream", fmt.Sprintf("change: added=%v removed=%v current=%d",
 			change.Added, change.Removed, len(change.Current)), nil, 0)
 		s.broadcastDeviceChange(change)
+		if s.crashWatcher != nil {
+			s.crashWatcher.SyncDevices(change.Current)
+		}
 	})
 	eventStream.SetLogger(log.New(&esLogWriter{}, "", 0))
 	s.eventStream = eventStream
@@ -104,8 +113,9 @@ func New(adbPath string, webFS fs.FS, clipboardApk []byte, scrcpyFS embed.FS) *S
 	streamCtx, streamCancel := context.WithCancel(context.Background())
 	s.streamCancel = streamCancel
 
-	// Initialize the MITM proxy engine
+	// Initialize the MITM proxy engine and Android crash watcher storage.
 	home, _ := os.UserHomeDir()
+	s.crashWatcher = NewAndroidCrashWatcher(adb, filepath.Join(home, ".adb-tool", "crashes"))
 	proxyStorageDir := filepath.Join(home, ".adb-tool", "proxy")
 	if proxySrv, err := proxy.NewServer(proxy.Config{
 		Port:       8899,
@@ -269,6 +279,9 @@ func (s *Server) Close() {
 		s.recordMu.Unlock()
 		s.streamCancel()
 		s.eventStream.Stop()
+		if s.crashWatcher != nil {
+			s.crashWatcher.CloseAll()
+		}
 		s.adb.Close()
 		if s.statusMonitor != nil {
 			s.statusMonitor.Stop()
@@ -349,6 +362,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ios/pcap/status", s.handleIOSPcapStatus)
 	mux.HandleFunc("GET /api/ios/pcap/download", s.handleIOSPcapDownload)
 	mux.HandleFunc("POST /api/ios/pcap/wireshark", s.handleIOSPcapWireshark)
+
+	// Android Auto Crash Watcher & Logs
+	mux.HandleFunc("GET /ws/crashes", s.handleAndroidCrashesWS)
+	mux.HandleFunc("GET /api/android/crashes", s.handleAndroidCrashesList)
+	mux.HandleFunc("GET /api/android/crash", s.handleAndroidCrashDetail)
+	mux.HandleFunc("GET /api/android/crash/download", s.handleAndroidCrashDownload)
+	mux.HandleFunc("DELETE /api/android/crash", s.handleAndroidCrashDelete)
+	mux.HandleFunc("POST /api/android/crashes/clear", s.handleAndroidCrashesClear)
+	mux.HandleFunc("GET /api/android/crash-watcher/status", s.handleAndroidCrashWatcherStatus)
+	mux.HandleFunc("POST /api/android/crash-watcher/toggle", s.handleAndroidCrashWatcherToggle)
 
 	// Network Proxy & Mock
 	mux.HandleFunc("POST /api/proxy/start", s.handleProxyStart)

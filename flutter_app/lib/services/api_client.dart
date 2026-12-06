@@ -39,6 +39,7 @@ import 'api/cleanup_api.dart';
 import 'api/view_hierarchy_api.dart';
 import 'api/ios_pcap_api.dart';
 import 'api/network_proxy_api.dart';
+import 'api/android_crash_api.dart';
 
 export 'api/device_api.dart' show DeviceApi;
 export 'api/file_api.dart' show FileApi;
@@ -77,6 +78,7 @@ export 'api/view_hierarchy_api.dart' show ViewHierarchyApi;
 export 'api/ios_pcap_api.dart' show IosPcapApi, IosPcapStatus;
 export 'api/network_proxy_api.dart'
     show NetworkProxyApi, ProxyServerStatus, ProxyStatus, ProxyCaInfo;
+export 'api/android_crash_api.dart' show AndroidCrashApi;
 
 // ===== Public value types shared across domains =====
 
@@ -409,4 +411,5 @@ class ApiClient = ApiBase
         CleanupApi,
         ViewHierarchyApi,
         IosPcapApi,
-        NetworkProxyApi;
+        NetworkProxyApi,
+        AndroidCrashApi;
