@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../models/test_config.dart';
 import '../providers/test_config_provider.dart';
 import '../providers/locale_provider.dart';
 import '../utils/test_flow_text.dart';
+import '../widgets/page_header_bar.dart';
 
 class TestConfigScreen extends StatefulWidget {
   const TestConfigScreen({super.key});
@@ -89,68 +91,56 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
 
   Widget _buildHeader(BuildContext context, TestConfigProvider provider) {
     final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Row(
+    final semantic = AppSemanticColors.of(context);
+    return PageHeaderBar(
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.tune, color: theme.colorScheme.primary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr('testConfigCenter'),
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  tr('testConfigCenterHint'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          Icon(Icons.tune, size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: AppSpacing.sm),
+          Text(
+            tr('testConfigCenter'),
+            style: theme.textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          if (provider.apps.isNotEmpty) ...[
+            const SizedBox(width: AppSpacing.sm),
+            StatusPill(
+              label: '${provider.apps.length}',
+              color: semantic.info,
             ),
-          ),
-          FilledButton.icon(
-            onPressed: () => _showAppConfigDialog(context, provider, null),
-            icon: const Icon(Icons.add, size: 16),
-            label: Text(tr('newAppConfig')),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(
-            onPressed: _importJson,
-            icon: const Icon(Icons.upload_file, size: 16),
-            label: Text(tr('importJsonConfig')),
-          ),
-          const SizedBox(width: 8),
-          if (provider.apps.isNotEmpty)
-            TextButton.icon(
-              onPressed: () => _confirmClear(context, provider),
-              icon: const Icon(Icons.delete_outline, size: 16),
-              label: Text(tr('clearConfig')),
-            ),
-          const SizedBox(width: 8),
-          if (provider.apps.isNotEmpty)
-            IconButton(
-              onPressed: _exportAllConfigs,
-              icon: const Icon(Icons.ios_share, size: 16),
-              tooltip: tr('exportConfigsTooltip'),
-            ),
-          const SizedBox(width: 4),
-          IconButton(
-            onPressed: _exportSample,
-            icon: const Icon(Icons.download, size: 16),
-            tooltip: tr('exportSampleConfig'),
-          ),
+          ],
         ],
       ),
+      children: [
+        FilledButton.icon(
+          onPressed: () => _showAppConfigDialog(context, provider, null),
+          icon: const Icon(Icons.add, size: 16),
+          label: Text(tr('newAppConfig')),
+        ),
+        OutlinedButton.icon(
+          onPressed: _importJson,
+          icon: const Icon(Icons.upload_file, size: 16),
+          label: Text(tr('importJsonConfig')),
+        ),
+        if (provider.apps.isNotEmpty)
+          TextButton.icon(
+            onPressed: () => _confirmClear(context, provider),
+            icon: const Icon(Icons.delete_outline, size: 16),
+            label: Text(tr('clearConfig')),
+          ),
+        if (provider.apps.isNotEmpty)
+          IconButton(
+            onPressed: _exportAllConfigs,
+            icon: const Icon(Icons.ios_share, size: 16),
+            tooltip: tr('exportConfigsTooltip'),
+          ),
+        IconButton(
+          onPressed: _exportSample,
+          icon: const Icon(Icons.download, size: 16),
+          tooltip: tr('exportSampleConfig'),
+        ),
+      ],
     );
   }
 
@@ -205,16 +195,18 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
 
   Widget _buildCurrentAppCard(BuildContext context, TestAppConfig app) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: theme.colorScheme.primaryContainer.withAlpha(90),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.primary.withAlpha(90)),
+        color: theme.colorScheme.primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(
+            color: theme.colorScheme.primary.withValues(alpha: 0.35)),
       ),
       child: Row(
         children: [
-          Icon(Icons.check_circle, color: theme.colorScheme.primary),
+          Icon(Icons.check_circle, color: semantic.success),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -234,7 +226,14 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
                       ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),
-                Text(app.packageName, style: const TextStyle(fontSize: 12)),
+                Text(
+                  app.packageName,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontFamily: AppFontFamily.mono,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ],
             ),
           ),
@@ -252,12 +251,13 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
   Widget _buildNoSelectionCard(
       BuildContext context, TestConfigProvider provider) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withAlpha(80),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.dividerColor),
+        color: semantic.surfaceElevated,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: semantic.borderSubtle),
       ),
       child: Row(
         children: [
@@ -281,9 +281,18 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
   Widget _buildAppCard(
       BuildContext context, TestConfigProvider provider, TestAppConfig app) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final isCurrent = provider.currentApp?.id == app.id;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        side: BorderSide(
+          color: isCurrent
+              ? theme.colorScheme.primary.withValues(alpha: 0.45)
+              : semantic.borderSubtle,
+        ),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -305,9 +314,10 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
                   ),
                 ),
                 if (isCurrent)
-                  Chip(
-                    label: Text(tr('current')),
-                    visualDensity: VisualDensity.compact,
+                  StatusPill(
+                    label: tr('current'),
+                    color: semantic.success,
+                    showDot: true,
                   )
                 else
                   TextButton(
@@ -341,7 +351,8 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
               ],
             ),
             const SizedBox(height: 8),
-            _infoRow(context, tr('testConfigPackageName'), app.packageName),
+            _infoRow(context, tr('testConfigPackageName'), app.packageName,
+                mono: true),
             if (app.logcat.keywords.isNotEmpty)
               _infoRow(context, tr('testConfigKeyword'),
                   app.logcat.keywords.join('、')),
@@ -368,7 +379,8 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
     );
   }
 
-  Widget _infoRow(BuildContext context, String label, String value) {
+  Widget _infoRow(BuildContext context, String label, String value,
+      {bool mono = false}) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 5),
@@ -388,7 +400,10 @@ class _TestConfigScreenState extends State<TestConfigScreen> {
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(fontSize: 12),
+              style: TextStyle(
+                fontSize: 12,
+                fontFamily: mono ? AppFontFamily.mono : null,
+              ),
             ),
           ),
         ],

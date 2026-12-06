@@ -2,13 +2,17 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../providers/device_provider.dart';
+import '../providers/locale_provider.dart';
 import '../providers/mirror_state_provider.dart';
 import '../providers/scrcpy_record_state_provider.dart';
 import '../providers/scrcpy_settings_provider.dart';
 import '../services/api_client.dart';
+import '../widgets/empty_state.dart';
 import '../widgets/offline_guard.dart';
+import '../widgets/page_header_bar.dart';
 import '../widgets/scrcpy_settings_panel.dart';
 import '../widgets/scrcpy_shortcut_reference.dart';
 
@@ -98,10 +102,10 @@ class _ScreenMirrorScreenState extends State<ScreenMirrorScreen> {
     final s = _selectedSerial;
     if (s == null) return;
     final mirror = context.read<MirrorStateProvider>();
+    final recordProvider = context.read<ScrcpyRecordStateProvider>();
     if (mirror.isBusy(s)) return;
     // Refresh from backend so recording-block check sees current state.
     await mirror.refresh(s);
-    final recordProvider = context.read<ScrcpyRecordStateProvider>();
     await recordProvider.refresh(serial: s);
     final recording = recordProvider.statusFor(s);
     if (recording.running && recording.serial == s) {
@@ -221,17 +225,14 @@ class _ScreenMirrorScreenState extends State<ScreenMirrorScreen> {
   @override
   Widget build(BuildContext context) {
     context.watch<DeviceSerialScope>();
+    context.watch<LocaleProvider>();
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final stable = _selectedSerial;
     if (stable == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            tr('scrcpyNoDevice'),
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
-          ),
-        ),
+      return EmptyState(
+        icon: Icons.cast_connected_outlined,
+        title: tr('scrcpyNoDevice'),
       );
     }
 
@@ -251,24 +252,64 @@ class _ScreenMirrorScreenState extends State<ScreenMirrorScreen> {
 
     return OfflineGuard(
       serial: stable,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          const breakpoint = 720.0;
-          final rightPane = _RightPane(
-            serial: stable,
-            isRunning: isRunning,
-            elapsed: elapsed,
-            busy: busy,
-            recording: recording,
-            recordingBlocksMirror: recordingBlocksMirror,
-            onStart: _onStart,
-            onStop: _onStop,
-          );
-          if (constraints.maxWidth >= breakpoint) {
-            return Column(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PageHeaderBar(
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Row(
+                Icon(Icons.cast_connected,
+                    size: 18, color: theme.colorScheme.primary),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  tr('scrcpyTitle', {'serial': stable}),
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                StatusPill(
+                  label: isRunning
+                      ? tr('scrcpyElapsed', {'seconds': elapsed.toString()})
+                      : tr('scrcpyStopped'),
+                  color: isRunning
+                      ? semantic.success
+                      : theme.colorScheme.onSurfaceVariant,
+                  showDot: isRunning,
+                ),
+              ],
+            ),
+            children: [
+              if (recording.running)
+                StatusPill(
+                  label: recordingBlocksMirror
+                      ? tr('scrcpy.recordingActiveOnCard',
+                          {'seconds': recording.elapsedSeconds.toString()})
+                      : tr('scrcpy.recordingActiveOther'),
+                  color:
+                      recordingBlocksMirror ? semantic.danger : semantic.warning,
+                  icon: recordingBlocksMirror
+                      ? Icons.fiber_manual_record
+                      : Icons.info_outline,
+                ),
+            ],
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const breakpoint = 720.0;
+                final rightPane = _RightPane(
+                  serial: stable,
+                  isRunning: isRunning,
+                  elapsed: elapsed,
+                  busy: busy,
+                  recording: recording,
+                  recordingBlocksMirror: recordingBlocksMirror,
+                  onStart: _onStart,
+                  onStop: _onStop,
+                );
+                if (constraints.maxWidth >= breakpoint) {
+                  return Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Expanded(
@@ -289,25 +330,25 @@ class _ScreenMirrorScreenState extends State<ScreenMirrorScreen> {
                         ),
                       ),
                     ],
-                  ),
-                ),
-              ],
-            );
-          }
-          return ListView(
-            padding: const EdgeInsets.all(12),
-            children: [
-              const Card(
-                margin: EdgeInsets.only(bottom: 12),
-                child: SizedBox(
-                  height: 360,
-                  child: ScrcpySettingsPanel(),
-                ),
-              ),
-              rightPane,
-            ],
-          );
-        },
+                  );
+                }
+                return ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    const Card(
+                      margin: EdgeInsets.only(bottom: 12),
+                      child: SizedBox(
+                        height: 360,
+                        child: ScrcpySettingsPanel(),
+                      ),
+                    ),
+                    rightPane,
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -336,13 +377,14 @@ class _RightPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     return Card(
-      margin: const EdgeInsets.fromLTRB(6, 12, 12, 12),
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: LayoutBuilder(builder: (context, constraints) {
-          final statusCard = _buildStatusCard(theme, serial, isRunning, elapsed,
-              recording, recordingBlocksMirror);
+          final statusCard = _buildStatusCard(theme, semantic, serial,
+              isRunning, elapsed, recording, recordingBlocksMirror);
           final startButton = Row(
             children: [
               Expanded(
@@ -361,7 +403,7 @@ class _RightPane extends StatelessWidget {
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       backgroundColor:
-                          isRunning ? theme.colorScheme.error : null,
+                          isRunning ? semantic.danger : null,
                     ),
                   ),
                 ),
@@ -379,8 +421,9 @@ class _RightPane extends StatelessWidget {
           final windowHint = Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withAlpha(120),
-              borderRadius: BorderRadius.circular(8),
+              color: semantic.surfaceElevated,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: semantic.borderSubtle),
             ),
             child: Row(
               children: [
@@ -430,6 +473,7 @@ class _RightPane extends StatelessWidget {
 
   Widget _buildStatusCard(
     ThemeData theme,
+    AppSemanticColors semantic,
     String serial,
     bool isRunning,
     int elapsed,
@@ -437,9 +481,18 @@ class _RightPane extends StatelessWidget {
     bool recordingBlocksMirror,
   ) {
     final color =
-        isRunning ? theme.colorScheme.primary : theme.colorScheme.outline;
+        isRunning ? semantic.success : theme.colorScheme.onSurfaceVariant;
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: semantic.surfaceElevated,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(
+          color: isRunning
+              ? semantic.success.withValues(alpha: 0.4)
+              : semantic.borderSubtle,
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -450,7 +503,9 @@ class _RightPane extends StatelessWidget {
                 height: 10,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: isRunning ? Colors.green : theme.colorScheme.outline,
+                  color: isRunning
+                      ? semantic.success
+                      : theme.colorScheme.outline,
                 ),
               ),
               const SizedBox(width: 10),
@@ -459,8 +514,11 @@ class _RightPane extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      tr('scrcpyTitle', {'serial': serial}),
-                      style: theme.textTheme.titleSmall,
+                      serial,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontFamily: AppFontFamily.mono,
+                        fontWeight: FontWeight.w600,
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
@@ -468,7 +526,11 @@ class _RightPane extends StatelessWidget {
                       isRunning
                           ? tr('scrcpyElapsed', {'seconds': elapsed.toString()})
                           : tr('scrcpyStopped'),
-                      style: theme.textTheme.bodySmall?.copyWith(color: color),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: color,
+                        fontFamily: isRunning ? AppFontFamily.mono : null,
+                        fontWeight: isRunning ? FontWeight.w600 : null,
+                      ),
                     ),
                   ],
                 ),
@@ -476,8 +538,8 @@ class _RightPane extends StatelessWidget {
             ],
           ),
           if (recording.running) ...[
-            const SizedBox(height: 8),
-            _buildRecordingBanner(theme, recording,
+            const SizedBox(height: 10),
+            _buildRecordingBanner(theme, semantic, recording,
                 isThisDevice: recordingBlocksMirror),
           ],
         ],
@@ -487,11 +549,11 @@ class _RightPane extends StatelessWidget {
 
   Widget _buildRecordingBanner(
     ThemeData theme,
+    AppSemanticColors semantic,
     ScrcpyRecordStatus recording, {
     required bool isThisDevice,
   }) {
-    final accent =
-        isThisDevice ? theme.colorScheme.error : theme.colorScheme.tertiary;
+    final accent = isThisDevice ? semantic.danger : semantic.warning;
     final elapsed = recording.elapsedSeconds;
     final titleText = isThisDevice
         ? tr('scrcpy.recordingActiveOnCard', {'seconds': elapsed.toString()})
@@ -499,9 +561,9 @@ class _RightPane extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: accent.withAlpha(30),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: accent.withAlpha(120)),
+        color: accent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: accent.withValues(alpha: 0.38)),
       ),
       child: Row(
         children: [

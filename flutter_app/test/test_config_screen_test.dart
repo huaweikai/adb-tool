@@ -27,18 +27,20 @@ void main() {
   testWidgets(
       'TestConfigScreen lists imported apps and renders the current card after manual select',
       (tester) async {
-    await provider.importFromJsonString(_musicConfigJson);
-    // The DAO streams are async — give them a couple of microtasks
-    // to land before we pump the widget.
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await tester.runAsync(() async {
+      await provider.importFromJsonString(_musicConfigJson);
+      // The DAO streams are async — give them a couple of microtasks
+      // to land before we pump the widget.
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
 
-    // Pre-select the first app so the "current" card is visible —
-    // imports no longer auto-select in this codebase.
-    final firstId = provider.apps.first.id;
-    expect(firstId, isNotNull);
-    await provider.selectApp(firstId!);
-    await Future<void>.delayed(Duration.zero);
+      // Pre-select the first app so the "current" card is visible —
+      // imports no longer auto-select in this codebase.
+      final firstId = provider.apps.first.id;
+      expect(firstId, isNotNull);
+      await provider.selectApp(firstId!);
+      await Future<void>.delayed(Duration.zero);
+    });
 
     await tester.pumpWidget(
       MultiProvider(
@@ -54,10 +56,10 @@ void main() {
     await tester.pump();
 
     expect(find.text('测试配置中心'), findsOneWidget);
-    expect(find.text('抽象音乐 - 测试包'), findsOneWidget);
+    expect(find.text('抽象音乐 - 测试包'), findsNWidgets(2));
     expect(find.text('抽象音乐 - 正式包'), findsOneWidget);
     expect(find.text('当前测试 App'), findsOneWidget);
-    expect(find.text('com.hua.music.debug'), findsOneWidget);
+    expect(find.text('com.hua.music.debug'), findsNWidgets(2));
   });
 
   testWidgets(

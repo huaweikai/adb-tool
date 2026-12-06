@@ -12,6 +12,7 @@ import '../design/design_tokens.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/error_view.dart';
 import '../widgets/loading_view.dart';
+import '../widgets/page_header_bar.dart';
 import '../widgets/sparkline.dart';
 
 class DeviceStatusScreen extends StatefulWidget {
@@ -197,65 +198,63 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
     required String? error,
   }) {
     final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
-      ),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    final semantic = AppSemanticColors.of(context);
+    return PageHeaderBar(
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
+          Icon(Icons.monitor_heart_outlined,
+              size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: AppSpacing.sm),
           Text(
             tr('monitorTitle'),
             style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w700),
+                ?.copyWith(fontWeight: FontWeight.w600),
           ),
-          FilledButton.tonalIcon(
-            onPressed: _loading ? null : () => _loadStatus(),
-            icon: _loading
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh, size: 16),
-            label: Text(tr('refresh')),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              textStyle: const TextStyle(fontSize: 12),
-            ),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Checkbox(
-                value: _autoRefresh,
-                onChanged: (v) => setState(() => _autoRefresh = v ?? true),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-              ),
-              Text(tr('monitorAutoRefresh'),
-                  style: const TextStyle(fontSize: 12)),
-            ],
-          ),
-          if (status?.collectedAt.isNotEmpty == true)
-            Text(
-              '${tr('monitorLastUpdated')}: ${status?.collectedAt ?? ''}',
-              style: TextStyle(
-                fontSize: 11,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          if (error != null && status != null)
-            Text(
-              error,
-              style: TextStyle(fontSize: 11, color: theme.colorScheme.error),
-            ),
         ],
       ),
+      children: [
+        FilledButton.tonalIcon(
+          onPressed: _loading ? null : () => _loadStatus(),
+          icon: _loading
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.refresh, size: 16),
+          label: Text(tr('refresh')),
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            textStyle: const TextStyle(fontSize: 12),
+          ),
+        ),
+        FilterChip(
+          label: Text(tr('monitorAutoRefresh')),
+          avatar: Icon(
+            _autoRefresh ? Icons.sync : Icons.sync_disabled,
+            size: 15,
+            color: _autoRefresh
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+          selected: _autoRefresh,
+          onSelected: (v) => setState(() => _autoRefresh = v),
+          visualDensity: VisualDensity.compact,
+        ),
+        if (status?.collectedAt.isNotEmpty == true)
+          StatusPill(
+            label: '${tr('monitorLastUpdated')}: ${status?.collectedAt ?? ''}',
+            color: theme.colorScheme.onSurfaceVariant,
+            icon: Icons.schedule,
+          ),
+        if (error != null && status != null)
+          StatusPill(
+            label: error,
+            color: semantic.danger,
+            icon: Icons.error_outline,
+          ),
+      ],
     );
   }
 
@@ -304,6 +303,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
 
   Widget _buildSummaryHeader(BuildContext context, DeviceStatus status) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final deviceProvider = context.read<DeviceProvider>();
     final serial = _selectedSerial;
     final device = serial != null
@@ -316,7 +316,8 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
 
     // Gather summary chips
     final chips = <Widget>[
-      _summaryChip(theme, Icons.phone_android, device?.displayName ?? serial ?? '--'),
+      _summaryChip(
+          theme, Icons.phone_android, device?.displayName ?? serial ?? '--'),
       if (status.resolution.isNotEmpty)
         _summaryChip(theme, Icons.aspect_ratio, status.resolution),
       if (status.uptime.isNotEmpty)
@@ -329,9 +330,9 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
       padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md, vertical: AppSpacing.sm),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
+        color: semantic.surfaceElevated,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: theme.dividerColor),
+        border: Border.all(color: semantic.borderSubtle),
       ),
       child: Row(
         children: [
@@ -353,20 +354,24 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
-          // Health status dot
-          Tooltip(
-            message: status.thermalStatus.isNotEmpty
-                ? '${tr('monitorThermalStatus')}: ${status.thermalStatus}'
-                : '',
-            child: Container(
+          if (status.thermalStatus.isNotEmpty)
+            Tooltip(
+              message: '${tr('monitorThermalStatus')}: ${status.thermalStatus}',
+              child: StatusPill(
+                label: status.thermalStatus,
+                color: healthOk ? semantic.success : semantic.warning,
+                showDot: true,
+              ),
+            )
+          else
+            Container(
               width: 10,
               height: 10,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: healthOk ? Colors.green : Colors.orange,
+                color: healthOk ? semantic.success : semantic.warning,
               ),
             ),
-          ),
         ],
       ),
     );
@@ -408,6 +413,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
             progress: battPct,
             warningThreshold: 0.3,
             criticalThreshold: 0.15,
+            lowIsCritical: true,
             sparkline: _batteryHistory);
       case 1:
         return _metricCard(context, tr('monitorCpuUsage'), Icons.memory,
@@ -546,8 +552,10 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
           : null,
       child: Text(
         display,
-        style: const TextStyle(
-            fontSize: 11, fontFamily: 'Menlo', fontWeight: FontWeight.w600),
+        style: TextStyle(
+            fontSize: 11,
+            fontFamily: AppFontFamily.mono,
+            fontWeight: FontWeight.w600),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -559,6 +567,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
       context: context,
       builder: (ctx) {
         final theme = Theme.of(ctx);
+        final semantic = AppSemanticColors.of(ctx);
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(20),
@@ -587,12 +596,13 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(10),
+                    color: semantic.surfaceElevated,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(color: semantic.borderSubtle),
                   ),
                   child: SelectableText(value,
-                      style:
-                          const TextStyle(fontSize: 13, fontFamily: 'Menlo')),
+                      style: TextStyle(
+                          fontSize: 13, fontFamily: AppFontFamily.mono)),
                 ),
               ],
             ),
@@ -611,30 +621,45 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
     double progress = -1,
     double? warningThreshold,
     double? criticalThreshold,
+    bool lowIsCritical = false,
     List<double>? sparkline,
   }) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final hasProgress = progress >= 0;
 
-    // Threshold-based left border color
-    Color borderColor = Colors.transparent;
+    // Threshold-based semantic accent color
+    Color? thresholdColor;
     if (hasProgress && progress >= 0) {
-      if (criticalThreshold != null && progress >= criticalThreshold) {
-        borderColor = theme.colorScheme.error;
-      } else if (warningThreshold != null && progress >= warningThreshold) {
-        borderColor = Colors.orange;
-      } else if (warningThreshold != null) {
-        borderColor = Colors.green;
+      if (lowIsCritical) {
+        if (criticalThreshold != null && progress <= criticalThreshold) {
+          thresholdColor = semantic.danger;
+        } else if (warningThreshold != null && progress <= warningThreshold) {
+          thresholdColor = semantic.warning;
+        } else if (warningThreshold != null) {
+          thresholdColor = semantic.success;
+        }
+      } else {
+        if (criticalThreshold != null && progress >= criticalThreshold) {
+          thresholdColor = semantic.danger;
+        } else if (warningThreshold != null && progress >= warningThreshold) {
+          thresholdColor = semantic.warning;
+        } else if (warningThreshold != null) {
+          thresholdColor = semantic.success;
+        }
       }
     }
+    final barColor =
+        thresholdColor ?? _heatColor(progress * 100, theme, semantic);
 
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: Container(
-        decoration: borderColor != Colors.transparent
+        decoration: thresholdColor != null
             ? BoxDecoration(
-                border: Border(left: BorderSide(width: 3, color: borderColor)),
+                border:
+                    Border(left: BorderSide(width: 3, color: thresholdColor)),
               )
             : null,
         padding: const EdgeInsets.all(16),
@@ -659,8 +684,10 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
             const SizedBox(height: 10),
             Text(
               value,
-              style: theme.textTheme.headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                fontFamily: AppFontFamily.mono,
+              ),
               overflow: TextOverflow.ellipsis,
             ),
             if (hasProgress) ...[
@@ -671,8 +698,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                   value: progress.clamp(0.0, 1.0),
                   minHeight: 8,
                   backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                      _heatColor(progress * 100, theme)),
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
                 ),
               ),
             ],
@@ -682,9 +708,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
               Sparkline(
                 data: sparkline,
                 height: 24,
-                color: borderColor != Colors.transparent
-                    ? borderColor
-                    : theme.colorScheme.primary,
+                color: thresholdColor ?? theme.colorScheme.primary,
                 showArea: true,
               ),
             ],
@@ -742,16 +766,18 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
   Widget _buildProcessCard(
       BuildContext context, int index, ProcessStatus process) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final cpuNum = _parsePercent(process.cpu);
     final memNum = _parsePercent(process.memory);
     final displayName =
         process.name.isNotEmpty ? process.name : process.command;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-      margin: const EdgeInsets.only(bottom: 4),
+      margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(8),
+        color: semantic.surfaceElevated,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: semantic.borderSubtle),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -763,7 +789,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                 height: 20,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.primary.withAlpha(30),
+                  color: theme.colorScheme.primary.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
@@ -771,6 +797,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
+                    fontFamily: AppFontFamily.mono,
                     color: theme.colorScheme.primary,
                   ),
                 ),
@@ -779,17 +806,19 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
               Expanded(
                 child: Text(
                   displayName,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      fontFamily: 'Menlo'),
+                      fontFamily: AppFontFamily.mono),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               Text('PID ${process.pid}',
                   style: TextStyle(
-                      fontSize: 10, color: theme.colorScheme.onSurfaceVariant)),
+                      fontSize: 10,
+                      fontFamily: AppFontFamily.mono,
+                      color: theme.colorScheme.onSurfaceVariant)),
             ],
           ),
           const SizedBox(height: 6),
@@ -810,7 +839,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                     minHeight: 6,
                     backgroundColor: theme.colorScheme.surfaceContainerHighest,
                     valueColor: AlwaysStoppedAnimation<Color>(
-                        _heatColor(cpuNum, theme)),
+                        _heatColor(cpuNum, theme, semantic)),
                   ),
                 ),
               ),
@@ -822,8 +851,8 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    fontFamily: 'Menlo',
-                    color: _heatColor(cpuNum, theme),
+                    fontFamily: AppFontFamily.mono,
+                    color: _heatColor(cpuNum, theme, semantic),
                   ),
                   textAlign: TextAlign.right,
                 ),
@@ -844,7 +873,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                     minHeight: 6,
                     backgroundColor: theme.colorScheme.surfaceContainerHighest,
                     valueColor: AlwaysStoppedAnimation<Color>(
-                        _heatColor(memNum, theme)),
+                        _heatColor(memNum, theme, semantic)),
                   ),
                 ),
               ),
@@ -856,8 +885,8 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    fontFamily: 'Menlo',
-                    color: _heatColor(memNum, theme),
+                    fontFamily: AppFontFamily.mono,
+                    color: _heatColor(memNum, theme, semantic),
                   ),
                   textAlign: TextAlign.right,
                 ),
@@ -875,10 +904,10 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
     return parsed ?? 0;
   }
 
-  Color _heatColor(double value, ThemeData theme) {
-    if (value >= 50) return Colors.red;
-    if (value >= 25) return Colors.orange;
-    if (value >= 10) return Colors.amber.shade700;
+  Color _heatColor(double value, ThemeData theme, AppSemanticColors semantic) {
+    if (value >= 50) return semantic.danger;
+    if (value >= 25) return semantic.warning;
+    if (value >= 10) return semantic.info;
     return theme.colorScheme.primary;
   }
 

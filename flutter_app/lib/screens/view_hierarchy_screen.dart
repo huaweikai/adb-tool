@@ -16,6 +16,7 @@ import '../widgets/empty_state.dart';
 import '../widgets/error_view.dart';
 import '../widgets/loading_view.dart';
 import '../widgets/offline_guard.dart';
+import '../widgets/page_header_bar.dart';
 import '../widgets/view_node_inspector_panel.dart';
 
 class ViewHierarchyScreen extends StatefulWidget {
@@ -66,6 +67,9 @@ class _ViewHierarchyScreenState extends State<ViewHierarchyScreen>
   // InteractiveViewer transform controller — used by reverse-select to
   // invert the user's pan/zoom back into dump coordinate space.
   final TransformationController _xformController = TransformationController();
+
+  // Resizable left tree panel width.
+  double _treeWidth = 360.0;
 
   @override
   void initState() {
@@ -250,7 +254,11 @@ class _ViewHierarchyScreenState extends State<ViewHierarchyScreen>
     context.watch<DeviceSerialScope>();
     final serial = _selectedSerial;
     if (serial == null) {
-      return Center(child: Text(tr('selectDevice')));
+      return EmptyState(
+        icon: Icons.account_tree_outlined,
+        title: tr('viewHierarchy.title'),
+        subtitle: tr('selectDevice'),
+      );
     }
 
     final isOnline = context.select<DeviceProvider, bool>(
@@ -275,49 +283,53 @@ class _ViewHierarchyScreenState extends State<ViewHierarchyScreen>
   }
 
   Widget _buildToolbar(String serial, bool isOnline) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.sm),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor)),
-      ),
-      child: Row(
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    return PageHeaderBar(
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          FilledButton.tonalIcon(
-            onPressed: isOnline ? _dump : null,
-            icon: const Icon(Icons.refresh, size: 18),
-            label: Text(tr('viewHierarchy.dump')),
+          Icon(Icons.account_tree_outlined,
+              size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: AppSpacing.sm),
+          Text(
+            tr('viewHierarchy.title'),
+            style: theme.textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w600),
           ),
-          if (_root != null) ...[
-            const SizedBox(width: AppSpacing.md),
-            Text(
-              _query.isEmpty
-                  ? tr('viewHierarchy.nodes', {'count': '$_totalNodeCount'})
-                  : tr('viewHierarchy.matchCount', {
-                      'count': '$_totalNodeCount',
-                      'matches': '$_matchCount',
-                    }),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const Spacer(),
-            IconButton(
-              tooltip: tr('viewHierarchy.refreshScreenshot'),
-              onPressed: isOnline ? _refreshScreenshot : null,
-              icon: const Icon(Icons.image_search, size: 18),
-            ),
-            if (_rotation != 0)
-              Padding(
-                padding: const EdgeInsets.only(left: AppSpacing.sm),
-                child: Text(
-                  '${_rotation * 90}°',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                ),
-              ),
-          ],
         ],
       ),
+      children: [
+        FilledButton.tonalIcon(
+          onPressed: isOnline ? _dump : null,
+          icon: const Icon(Icons.refresh, size: 16),
+          label: Text(tr('viewHierarchy.dump')),
+        ),
+        if (_root != null) ...[
+          StatusPill(
+            label: _query.isEmpty
+                ? tr('viewHierarchy.nodes', {'count': '$_totalNodeCount'})
+                : tr('viewHierarchy.matchCount', {
+                    'count': '$_totalNodeCount',
+                    'matches': '$_matchCount',
+                  }),
+            color: _query.isNotEmpty && _matchCount > 0
+                ? semantic.info
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+          OutlinedButton.icon(
+            onPressed: isOnline ? _refreshScreenshot : null,
+            icon: const Icon(Icons.image_search, size: 16),
+            label: Text(tr('viewHierarchy.refreshScreenshot')),
+          ),
+          if (_rotation != 0)
+            StatusPill(
+              label: '${_rotation * 90}°',
+              color: semantic.warning,
+              icon: Icons.screen_rotation,
+            ),
+        ],
+      ],
     );
   }
 
@@ -396,29 +408,51 @@ class _ViewHierarchyScreenState extends State<ViewHierarchyScreen>
   }
 
   Widget _buildContent() {
-    return Row(
-      children: [
-        SizedBox(
-          width: 360,
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border(right: BorderSide(color: Theme.of(context).dividerColor)),
+    final semantic = AppSemanticColors.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxTree = (constraints.maxWidth - 280).clamp(240.0, 620.0);
+        final treeWidth = _treeWidth.clamp(220.0, maxTree);
+        return Row(
+          children: [
+            SizedBox(
+              width: treeWidth,
+              child: Column(
+                children: [
+                  _buildSearchBox(),
+                  Expanded(child: _buildTreePanel()),
+                ],
+              ),
             ),
-            child: Column(
-              children: [
-                _buildSearchBox(),
-                Expanded(child: _buildTreePanel()),
-              ],
+            MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: (d) {
+                  setState(() {
+                    _treeWidth = (_treeWidth + d.delta.dx).clamp(220.0, maxTree);
+                  });
+                },
+                child: Container(
+                  width: 6,
+                  alignment: Alignment.center,
+                  color: Colors.transparent,
+                  child: Container(
+                    width: 1,
+                    color: semantic.borderSubtle,
+                  ),
+                ),
+              ),
             ),
-          ),
-        ),
-        Expanded(child: _buildScreenshotPanel()),
-        if (_selectedNode != null)
-          SizedBox(
-            width: 280,
-            child: ViewNodeInspectorPanel(node: _selectedNode!),
-          ),
-      ],
+            Expanded(child: _buildScreenshotPanel()),
+            if (_selectedNode != null)
+              SizedBox(
+                width: 280,
+                child: ViewNodeInspectorPanel(node: _selectedNode!),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -553,6 +587,7 @@ class _ViewHierarchyScreenState extends State<ViewHierarchyScreen>
               Text(
                 node.shortClass,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontFamily: AppFontFamily.mono,
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
               ),
@@ -683,12 +718,16 @@ class _ViewHierarchyScreenState extends State<ViewHierarchyScreen>
     if (node == null) return const SizedBox();
     final b = node.bounds;
     final canTap = b != null && b.width > 0 && b.height > 0;
+    final semantic = AppSemanticColors.of(context);
     return Align(
       alignment: Alignment.bottomCenter,
       child: Material(
-        elevation: 6,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        color: Theme.of(context).colorScheme.surfaceContainer,
+        elevation: 4,
+        color: semantic.surfaceElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          side: BorderSide(color: semantic.borderSubtle),
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
