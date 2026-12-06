@@ -341,19 +341,24 @@ class _TestSessionActiveContentState extends State<TestSessionActiveContent>
   }
 
   Widget _buildScreenshotButton(ThemeData theme, {required bool isOnline}) {
+    final s = serial;
+    final isIos = s != null && Device.isIosIdentity(s);
     final icon = screenshotting
         ? const SizedBox(
             width: 12,
             height: 12,
             child: CircularProgressIndicator(strokeWidth: 2))
         : const Icon(Icons.camera_alt_outlined, size: 14);
-    return FilledButton.tonalIcon(
-      // Screenshot requires a live device connection.
-      onPressed: (screenshotting || _busy || !isOnline) ? null : takeScreenshot,
-      icon: icon,
-      label: Text(tr('screenshot'), style: const TextStyle(fontSize: 11)),
-      style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+    return Tooltip(
+      message: isIos ? tr('iosScreenshotTooltip') : '',
+      child: FilledButton.tonalIcon(
+        // Screenshot requires a live device connection.
+        onPressed: (screenshotting || _busy || !isOnline) ? null : takeScreenshot,
+        icon: icon,
+        label: Text(tr('screenshot'), style: const TextStyle(fontSize: 11)),
+        style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+      ),
     );
   }
 

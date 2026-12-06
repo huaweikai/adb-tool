@@ -616,6 +616,12 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                     color: theme.colorScheme.tertiary,
                     text: tr('iosPcapTipAllProtocols'),
                   ),
+                  const Divider(height: 20),
+                  _HighlightItem(
+                    icon: Icons.usb,
+                    color: semantic.warning,
+                    text: tr('iosPcapTipDevMode'),
+                  ),
                 ],
               ),
             ),

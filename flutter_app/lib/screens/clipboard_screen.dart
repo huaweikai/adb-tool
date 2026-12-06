@@ -226,8 +226,18 @@ class _ClipboardScreenState extends State<ClipboardScreen>
     // Read the serial outside the selector callback — calling
     // context.read inside a select callback is forbidden by Provider.
     final serial = _selectedSerial!;
+    final isIos = Device.isIosIdentity(serial);
     final isOnline = context
         .select<DeviceProvider, bool>((p) => p.isDeviceConnected(serial));
+    final isIosWifi = isIos &&
+        context.select<DeviceProvider, bool>(
+          (p) =>
+              p.devices
+                  .where((d) => d.matchesIdentity(serial))
+                  .firstOrNull
+                  ?.transport ==
+              'wifi',
+        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -248,23 +258,38 @@ class _ClipboardScreenState extends State<ClipboardScreen>
             ],
           ),
           children: [
-            _buildServiceStatus(theme, semantic),
+            if (isIos)
+              StatusPill(
+                label: tr('clipboardIosRequirementBadge'),
+                color: isIosWifi ? semantic.warning : semantic.info,
+                icon: isIosWifi ? Icons.wifi_off : Icons.usb,
+              )
+            else
+              _buildServiceStatus(theme, semantic),
           ],
         ),
         Expanded(
           child: CustomScrollView(
             slivers: [
+              if (isIos)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: _buildIosNotice(theme, semantic, isWifi: isIosWifi),
+                  ),
+                ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                padding: EdgeInsets.fromLTRB(20, isIos ? 12 : 16, 20, 0),
                 sliver: SliverToBoxAdapter(
-                  child: _buildInputCard(theme, semantic, isOnline: isOnline),
+                  child: _buildInputCard(theme, semantic,
+                      isOnline: isOnline && !isIosWifi),
                 ),
               ),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                 sliver: SliverToBoxAdapter(
                   child: _buildButtonsAndStatus(theme, semantic,
-                      isOnline: isOnline),
+                      isOnline: isOnline, isIosWifi: isIosWifi),
                 ),
               ),
               if (entries.isNotEmpty)
@@ -279,6 +304,56 @@ class _ClipboardScreenState extends State<ClipboardScreen>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildIosNotice(ThemeData theme, AppSemanticColors semantic,
+      {required bool isWifi}) {
+    final accent = isWifi ? semantic.warning : semantic.info;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: accent.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isWifi ? Icons.warning_amber_rounded : Icons.info_outline,
+            size: 18,
+            color: accent,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (isWifi) ...[
+                  Text(
+                    tr('clipboardIosWifiTitle'),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: accent,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
+                Text(
+                  isWifi
+                      ? tr('clipboardIosWifiBody')
+                      : tr('clipboardIosRequirementHint'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -387,30 +462,34 @@ class _ClipboardScreenState extends State<ClipboardScreen>
   }
 
   Widget _buildButtonsAndStatus(ThemeData theme, AppSemanticColors semantic,
-      {required bool isOnline}) {
+      {required bool isOnline, bool isIosWifi = false}) {
     final statusColor = _success ? semantic.success : semantic.danger;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Row(
         children: [
-          FilledButton.icon(
-            onPressed: (_sending || _installing || !isOnline)
-                ? null
-                : _sendToClipboard,
-            icon: (_sending || _installing)
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
-                  )
-                : const Icon(Icons.send, size: 16),
-            label: Text(_installing
-                ? tr('installingText')
-                : (_sending ? tr('sending') : tr('sendToClipboard'))),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              textStyle: const TextStyle(fontSize: 12),
+          Tooltip(
+            message: isIosWifi ? tr('clipboardIosWifiTitle') : '',
+            child: FilledButton.icon(
+              onPressed: (_sending || _installing || !isOnline || isIosWifi)
+                  ? null
+                  : _sendToClipboard,
+              icon: (_sending || _installing)
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.send, size: 16),
+              label: Text(_installing
+                  ? tr('installingText')
+                  : (_sending ? tr('sending') : tr('sendToClipboard'))),
+              style: FilledButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                textStyle: const TextStyle(fontSize: 12),
+              ),
             ),
           ),
           const SizedBox(width: 8),

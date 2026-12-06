@@ -27,6 +27,7 @@ import 'package:provider/provider.dart';
 import '../db/database.dart';
 import '../db/dao/saved_devices_dao.dart';
 import '../i18n.dart';
+import '../models/device.dart';
 import '../providers/recording_settings_provider.dart';
 import '../providers/scrcpy_record_state_provider.dart';
 import '../providers/test_session_provider.dart';
@@ -187,7 +188,10 @@ mixin ScreenCaptureMixin<T extends StatefulWidget> on State<T> {
       if (raw == null) {
         if (!mounted) return;
         setState(() => screenshotting = false);
-        _showSnackBar(tr('screenshotFailed'));
+        final msg = Device.isIosIdentity(s)
+            ? '${tr('screenshotFailed')} — ${tr('iosScreenshotFailedHint')}'
+            : tr('screenshotFailed');
+        _showSnackBar(msg);
         return;
       }
       var bytes = raw;
@@ -214,7 +218,10 @@ mixin ScreenCaptureMixin<T extends StatefulWidget> on State<T> {
     } catch (e) {
       if (!mounted) return;
       setState(() => screenshotting = false);
-      _showSnackBar('${tr('screenshotFailed')}: $e');
+      final msg = Device.isIosIdentity(s)
+          ? '${tr('screenshotFailed')}: $e (${tr('iosScreenshotFailedHint')})'
+          : '${tr('screenshotFailed')}: $e';
+      _showSnackBar(msg);
     }
   }
 

@@ -20,6 +20,8 @@ const _locFileBrowserZh = <String, String>{
   'openRecordingFailed': '打开录屏失败',
   'windowsVideoPreviewFallback': 'Windows 内嵌视频预览不可用，请使用系统播放器打开录屏。',
   'screenshotFailed': '截屏失败',
+  'iosScreenshotTooltip': 'iOS 截屏仅支持 USB 有线连接，且需开启「开发者模式」',
+  'iosScreenshotFailedHint': '请确认 iPhone 已通过 USB 有线连接并开启「开发者模式」（设置 → 隐私与安全性 → 开发者模式）',
   'saveScreenshot': '保存截屏',
   'screenshotSaved': '截屏已保存到 {path}',
   'saving': '保存中',
@@ -95,6 +97,8 @@ const _locFileBrowserEn = <String, String>{
   'windowsVideoPreviewFallback':
       'Embedded video preview is unavailable on Windows. Open the recording with the system player.',
   'screenshotFailed': 'Screenshot failed',
+  'iosScreenshotTooltip': 'iOS screenshot requires USB cable and Developer Mode',
+  'iosScreenshotFailedHint': 'Make sure the iPhone is connected via USB with Developer Mode enabled (Settings → Privacy & Security → Developer Mode)',
   'saveScreenshot': 'Save Screenshot',
   'screenshotSaved': 'Screenshot saved to {path}',
   'saving': 'Saving',

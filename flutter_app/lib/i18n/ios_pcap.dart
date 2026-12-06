@@ -30,8 +30,9 @@ const _locIosPcapZh = <String, String>{
   'iosPcapTipNoProxy': '免代理 / 免证书: 原生全局底层抓包，无需配置手机代理或信任根证书，不破坏 HTTPS 握手。',
   'iosPcapTipProcess': '进程精准关联: 每个捕获的数据包都自动标注生成它的进程名称与 PID，在 Wireshark 注释中一览无余。',
   'iosPcapTipAllProtocols': '全协议捕获: 原生捕获 TCP、UDP、QUIC、DNS、WebSocket、TLS 等全部 IP 层流量。',
+  'iosPcapTipDevMode': '连接与权限要求: 仅支持 USB 数据线直连，且需在 iPhone「设置 → 隐私与安全性 → 开发者模式」中开启开发者模式（iOS 17+ 必需）。',
   'iosPcapWifiWarningTitle': '需要 USB 数据线连接',
-  'iosPcapWifiWarningBody': '苹果 iOS 系统安全机制限制：全局网络抓包 (pcapd) 必须通过 USB 数据线连接电脑，禁止通过无线 Wi-Fi 开启。请插入 USB 数据线使用。',
+  'iosPcapWifiWarningBody': '苹果 iOS 系统安全机制限制：全局网络抓包 (pcapd) 仅支持 USB 数据线直连电脑（iOS 17+ 另需开启「开发者模式」），禁止通过无线 Wi-Fi 开启。请插入 USB 数据线使用。',
   'iosPcapErrorBanner': '抓包中断 / 错误',
 };
 
@@ -64,7 +65,8 @@ const _locIosPcapEn = <String, String>{
   'iosPcapTipNoProxy': 'No Proxy / No Cert: Captures all native network traffic without configuring proxies or root certs.',
   'iosPcapTipProcess': 'Process Association: Every packet is tagged with its originating process name and PID in Wireshark comments.',
   'iosPcapTipAllProtocols': 'Full Protocol Support: Captures TCP, UDP, QUIC, DNS, WebSocket, TLS and all IP traffic.',
+  'iosPcapTipDevMode': 'Requirements: Requires a USB cable connection with Developer Mode enabled (Settings → Privacy & Security → Developer Mode; required on iOS 17+).',
   'iosPcapWifiWarningTitle': 'USB Cable Required',
-  'iosPcapWifiWarningBody': 'Apple iOS security policy restriction: Global packet capture (pcapd) requires a direct USB cable connection to the computer and is prohibited over Wi-Fi. Please connect your iPhone with a USB cable.',
+  'iosPcapWifiWarningBody': 'Apple iOS security policy restriction: Global packet capture (pcapd) requires a direct USB cable connection with Developer Mode enabled (required on iOS 17+) and is prohibited over Wi-Fi. Please connect your iPhone with a USB cable.',
   'iosPcapErrorBanner': 'Capture Interrupted / Error',
 };

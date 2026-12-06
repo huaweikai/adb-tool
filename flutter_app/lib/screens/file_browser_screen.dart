@@ -1040,27 +1040,33 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
             if (currentSerial != null && !Device.isIosIdentity(currentSerial))
               isTransferring ? const SizedBox(width: 80) : buildRecordingButton(),
             if (canScreenshot)
-              FilledButton.tonal(
-                onPressed:
-                    screenshotting || isTransferring ? null : takeScreenshot,
-                style: FilledButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  textStyle: const TextStyle(fontSize: 12),
+              Tooltip(
+                message: (currentSerial != null &&
+                        Device.isIosIdentity(currentSerial))
+                    ? tr('iosScreenshotTooltip')
+                    : '',
+                child: FilledButton.tonal(
+                  onPressed:
+                      screenshotting || isTransferring ? null : takeScreenshot,
+                  style: FilledButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    textStyle: const TextStyle(fontSize: 12),
+                  ),
+                  child: screenshotting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.camera_alt, size: 16),
+                            const SizedBox(width: 4),
+                            Text(tr('screenshot')),
+                          ],
+                        ),
                 ),
-                child: screenshotting
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.camera_alt, size: 16),
-                          const SizedBox(width: 4),
-                          Text(tr('screenshot')),
-                        ],
-                      ),
               ),
             FilledButton.tonal(
               onPressed: isTransferring ? null : _uploadFile,

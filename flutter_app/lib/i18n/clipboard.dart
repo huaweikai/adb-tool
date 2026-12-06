@@ -22,6 +22,12 @@ const _locClipboardZh = <String, String>{
   'historyTapHint': '点击可重新填入，星标不会自动清理',
   'clipboardFavorite': '收藏，避免被历史上限清理',
   'clipboardUnfavorite': '取消收藏',
+  'clipboardIosRequirementBadge': '仅 USB 有线 + 开发者模式',
+  'clipboardIosRequirementHint':
+      'iOS 发送剪贴板仅支持 USB 有线连接，且需在设备上开启「开发者模式」（设置 → 隐私与安全性 → 开发者模式）。',
+  'clipboardIosWifiTitle': '当前为无线连接，无法发送剪贴板',
+  'clipboardIosWifiBody':
+      'iOS 发送剪贴板仅支持 USB 有线连接，且需在设备上开启「开发者模式」（设置 → 隐私与安全性 → 开发者模式）。请改用数据线连接后重试。',
 };
 
 const _locClipboardEn = <String, String>{
@@ -45,4 +51,10 @@ const _locClipboardEn = <String, String>{
   'historyTapHint': 'Tap to reuse. Starred items are kept',
   'clipboardFavorite': 'Star to keep from history cleanup',
   'clipboardUnfavorite': 'Unstar',
+  'clipboardIosRequirementBadge': 'USB + Developer Mode only',
+  'clipboardIosRequirementHint':
+      'Sending clipboard to iOS requires a USB cable connection with Developer Mode enabled (Settings → Privacy & Security → Developer Mode).',
+  'clipboardIosWifiTitle': 'USB connection required for iOS clipboard',
+  'clipboardIosWifiBody':
+      'Sending clipboard to iOS only works over USB with Developer Mode enabled (Settings → Privacy & Security → Developer Mode). Connect via USB cable and try again.',
 };
