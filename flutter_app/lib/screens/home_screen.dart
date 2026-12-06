@@ -740,12 +740,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildResizableSidebar(
       BuildContext context, List<SavedDevice> devices, bool online) {
     final theme = Theme.of(context);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final forceCollapsed = viewportWidth < 680;
+    final effectiveCollapsed = _sidebarCollapsed || forceCollapsed;
+    final maxAllowedWidth =
+        (viewportWidth - 440).clamp(_minSidebarWidth, _maxSidebarWidth);
     return RepaintBoundary(
       child: ValueListenableBuilder<double>(
         valueListenable: _sidebarWidth,
         builder: (context, width, _) {
-          final currentWidth =
-              _sidebarCollapsed ? _collapsedSidebarWidth : width;
+          final currentWidth = effectiveCollapsed
+              ? _collapsedSidebarWidth
+              : width.clamp(_minSidebarWidth, maxAllowedWidth);
           // Duration: 0 during drag (instant feedback), 150ms on collapse toggle
           // so the width animates smoothly without per-frame lag while dragging.
           return AnimatedContainer(
@@ -754,10 +760,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             width: currentWidth,
             child: Stack(
               children: [
-                _sidebarCollapsed
+                effectiveCollapsed
                     ? _buildCollapsedSidebar(theme, devices)
                     : _buildSidebar(context, devices, online),
-                if (!_sidebarCollapsed)
+                if (!effectiveCollapsed)
                   Positioned(
                     right: 0,
                     top: 0,

@@ -37,7 +37,12 @@ class PageHeaderBar extends StatelessWidget {
         runSpacing: AppSpacing.sm,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          if (title != null) title!,
+          if (title != null)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              child: title!,
+            ),
           ...children,
         ],
       ),
@@ -75,33 +80,40 @@ class StatusPill extends StatelessWidget {
             ? null
             : Border.all(color: color.withValues(alpha: 0.32), width: 1),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (showDot) ...[
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color: fg,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 5),
-          ] else if (icon != null) ...[
-            Icon(icon, size: 12, color: fg),
-            const SizedBox(width: 4),
-          ],
-          Text(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final text = Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: AppFontSize.sm,
               fontWeight: FontWeight.w600,
               color: fg,
               height: 1.2,
             ),
-          ),
-        ],
+          );
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showDot) ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: fg,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ] else if (icon != null) ...[
+                Icon(icon, size: 12, color: fg),
+                const SizedBox(width: 4),
+              ],
+              if (constraints.hasBoundedWidth) Flexible(child: text) else text,
+            ],
+          );
+        },
       ),
     );
   }

@@ -364,12 +364,14 @@ class _AppManagerScreenState extends State<AppManagerScreen>
   }
 
   void _showInstallError(String fileName, String error) {
+    final semantic = AppSemanticColors.of(context);
+    final theme = Theme.of(context);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
         title: Row(children: [
-          const Icon(Icons.error_outline, color: Colors.red, size: 24),
+          Icon(Icons.error_outline, color: semantic.danger, size: 24),
           const SizedBox(width: 8),
           Text(tr('installFailed')),
         ]),
@@ -386,15 +388,20 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.red.withAlpha(15),
-                  borderRadius: BorderRadius.circular(6),
+                  color: semantic.danger.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(
+                      color: semantic.danger.withValues(alpha: 0.3)),
                 ),
                 child: SelectableText(error,
-                    style: const TextStyle(fontSize: 12, fontFamily: 'Menlo')),
+                    style: TextStyle(
+                        fontSize: 12, fontFamily: AppFontFamily.mono)),
               ),
               const SizedBox(height: 14),
               Text(tr('installHint'),
-                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.onSurfaceVariant)),
             ],
           ),
         ),
@@ -417,15 +424,17 @@ class _AppManagerScreenState extends State<AppManagerScreen>
   Widget build(BuildContext context) {
     context.watch<DeviceSerialScope>();
     context.watch<LocaleProvider>();
+    final theme = Theme.of(context);
     if (_selectedSerial == null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.android, size: 48, color: Colors.grey),
+            Icon(Icons.android,
+                size: 48, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(height: 12),
             Text(tr('selectDeviceSidebar'),
-                style: const TextStyle(color: Colors.grey)),
+                style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
           ],
         ),
       );
@@ -544,10 +553,11 @@ class _AppManagerScreenState extends State<AppManagerScreen>
   }
 
   Widget _buildPackageList(BuildContext context) {
+    final theme = Theme.of(context);
     if (_filteredPackages.isEmpty) {
       return Center(
-          child:
-              Text(tr('noApps'), style: const TextStyle(color: Colors.grey)));
+          child: Text(tr('noApps'),
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant)));
     }
     return ListView.separated(
       itemCount: _filteredPackages.length,
@@ -558,6 +568,7 @@ class _AppManagerScreenState extends State<AppManagerScreen>
 
   Widget _buildPackageRow(BuildContext context, AppPackage pkg) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final apiBase = context.read<ApiClient>().baseUrl;
     final isIos =
         _selectedSerial != null && Device.isIosIdentity(_selectedSerial!);
@@ -621,11 +632,11 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                       value: 'forceStop',
                       child: Row(
                         children: [
-                          const Icon(Icons.stop_circle_outlined,
-                              size: 18, color: Colors.orange),
+                          Icon(Icons.stop_circle_outlined,
+                              size: 18, color: semantic.warning),
                           const SizedBox(width: 8),
                           Text(tr('forceStop'),
-                              style: const TextStyle(color: Colors.orange))
+                              style: TextStyle(color: semantic.warning))
                         ],
                       )),
                 if (!isIos)
@@ -633,22 +644,22 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                       value: 'clearData',
                       child: Row(
                         children: [
-                          const Icon(Icons.cleaning_services_outlined,
-                              size: 18, color: Colors.orange),
+                          Icon(Icons.cleaning_services_outlined,
+                              size: 18, color: semantic.warning),
                           const SizedBox(width: 8),
                           Text(tr('clearData'),
-                              style: const TextStyle(color: Colors.orange))
+                              style: TextStyle(color: semantic.warning))
                         ],
                       )),
                 PopupMenuItem(
                     value: 'uninstall',
                     child: Row(
                       children: [
-                        const Icon(Icons.delete_outline,
-                            size: 18, color: Colors.red),
+                        Icon(Icons.delete_outline,
+                            size: 18, color: semantic.danger),
                         const SizedBox(width: 8),
                         Text(tr('uninstall'),
-                            style: const TextStyle(color: Colors.red))
+                            style: TextStyle(color: semantic.danger))
                       ],
                     )),
               ],
@@ -660,6 +671,7 @@ class _AppManagerScreenState extends State<AppManagerScreen>
   }
 
   void _showPackageDetail(BuildContext context, AppPackage pkg) {
+    final semantic = AppSemanticColors.of(context);
     final isIos =
         _selectedSerial != null && Device.isIosIdentity(_selectedSerial!);
     showModalBottomSheet(
@@ -672,8 +684,8 @@ class _AppManagerScreenState extends State<AppManagerScreen>
           children: [
             Text(pkg.shortName, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 16),
-            _detailRow(tr('packageName'), pkg.packageName),
-            _detailRow(tr('path'), pkg.sourceDir),
+            _detailRow(ctx, tr('packageName'), pkg.packageName),
+            _detailRow(ctx, tr('path'), pkg.sourceDir),
             const SizedBox(height: 24),
             if (!isIos) ...[
               SizedBox(
@@ -685,7 +697,8 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                   },
                   icon: const Icon(Icons.stop_circle_outlined, size: 18),
                   label: Text(tr('forceStop')),
-                  style: FilledButton.styleFrom(foregroundColor: Colors.orange),
+                  style:
+                      FilledButton.styleFrom(foregroundColor: semantic.warning),
                 ),
               ),
               const SizedBox(height: 10),
@@ -698,7 +711,8 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                   },
                   icon: const Icon(Icons.cleaning_services_outlined, size: 18),
                   label: Text(tr('clearData')),
-                  style: FilledButton.styleFrom(foregroundColor: Colors.orange),
+                  style:
+                      FilledButton.styleFrom(foregroundColor: semantic.warning),
                 ),
               ),
               const SizedBox(height: 10),
@@ -712,7 +726,7 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                 },
                 icon: const Icon(Icons.delete_outline, size: 18),
                 label: Text(tr('uninstallApp')),
-                style: FilledButton.styleFrom(foregroundColor: Colors.red),
+                style: FilledButton.styleFrom(foregroundColor: semantic.danger),
               ),
             ),
             const SizedBox(height: 16),
@@ -722,7 +736,8 @@ class _AppManagerScreenState extends State<AppManagerScreen>
     );
   }
 
-  Widget _detailRow(String label, String value) {
+  Widget _detailRow(BuildContext context, String label, String value) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
@@ -731,11 +746,12 @@ class _AppManagerScreenState extends State<AppManagerScreen>
           SizedBox(
             width: 60,
             child: Text(label,
-                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                style: TextStyle(
+                    fontSize: 12, color: theme.colorScheme.onSurfaceVariant)),
           ),
           Expanded(
             child: Text(value,
-                style: const TextStyle(fontSize: 12, fontFamily: 'Menlo')),
+                style: TextStyle(fontSize: 12, fontFamily: AppFontFamily.mono)),
           ),
         ],
       ),
@@ -744,19 +760,21 @@ class _AppManagerScreenState extends State<AppManagerScreen>
 
   Widget _buildStatusBar(BuildContext context) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     return Container(
       height: 28,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border(top: BorderSide(color: theme.dividerColor)),
+        color: semantic.surfaceElevated,
+        border: Border(top: BorderSide(color: semantic.borderSubtle)),
       ),
       child: Row(children: [
         Text(tr('appCount', {'count': _filteredPackages.length.toString()}),
             style: const TextStyle(fontSize: 11)),
         if (_allPackages.length != _filteredPackages.length)
           Text(tr('totalCount', {'total': _allPackages.length.toString()}),
-              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              style: TextStyle(
+                  fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
       ]),
     );
   }

@@ -9,7 +9,9 @@ import '../i18n.dart';
 import '../providers/locale_provider.dart';
 import '../providers/device_provider.dart';
 import '../providers/clipboard_history_provider.dart';
+import '../widgets/empty_state.dart';
 import '../widgets/offline_guard.dart';
+import '../widgets/page_header_bar.dart';
 
 class ClipboardScreen extends StatefulWidget {
   const ClipboardScreen({super.key});
@@ -204,15 +206,16 @@ class _ClipboardScreenState extends State<ClipboardScreen>
     context.watch<DeviceSerialScope>();
     context.watch<LocaleProvider>();
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final entries =
         context.select<ClipboardHistoryProvider, List<SentClipboardEntryData>>(
             (p) => p.entries);
 
     if (_selectedSerial == null) {
-      return Center(
-        child: Text(tr('selectDevice'),
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      return EmptyState(
+        icon: Icons.content_paste_outlined,
+        title: tr('sendToDeviceClipboard'),
+        subtitle: tr('selectDevice'),
       );
     }
 
@@ -226,57 +229,52 @@ class _ClipboardScreenState extends State<ClipboardScreen>
     final isOnline = context
         .select<DeviceProvider, bool>((p) => p.isDeviceConnected(serial));
 
-    return CustomScrollView(
-      slivers: [
-        // Banner spans the full screen width — no horizontal padding
-        // here, unlike the rest of the slivers below which use 20px.
-        SliverToBoxAdapter(
-          child: OfflineBanner(serial: _selectedSerial!),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-          sliver: SliverToBoxAdapter(
-            child: _buildHeader(theme),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-          sliver: SliverToBoxAdapter(
-            child: _buildInputCard(theme, isOnline: isOnline),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          sliver: SliverToBoxAdapter(
-            child: _buildButtonsAndStatus(theme, isOnline: isOnline),
-          ),
-        ),
-        if (entries.isNotEmpty)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            sliver: SliverToBoxAdapter(
-              child: _buildSentHistory(theme, entries),
-            ),
-          ),
-        const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
-      ],
-    );
-  }
-
-  Widget _buildHeader(ThemeData theme) {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(Icons.content_paste, size: 22, color: theme.colorScheme.primary),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        OfflineBanner(serial: serial),
+        PageHeaderBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(tr('sendToDeviceClipboard'),
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              _buildServiceStatus(theme),
+              Icon(Icons.content_paste,
+                  size: 18, color: theme.colorScheme.primary),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                tr('sendToDeviceClipboard'),
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          children: [
+            _buildServiceStatus(theme, semantic),
+          ],
+        ),
+        Expanded(
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                sliver: SliverToBoxAdapter(
+                  child: _buildInputCard(theme, semantic, isOnline: isOnline),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                sliver: SliverToBoxAdapter(
+                  child: _buildButtonsAndStatus(theme, semantic,
+                      isOnline: isOnline),
+                ),
+              ),
+              if (entries.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  sliver: SliverToBoxAdapter(
+                    child: _buildSentHistory(theme, semantic, entries),
+                  ),
+                ),
+              const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
             ],
           ),
         ),
@@ -284,7 +282,7 @@ class _ClipboardScreenState extends State<ClipboardScreen>
     );
   }
 
-  Widget _buildServiceStatus(ThemeData theme) {
+  Widget _buildServiceStatus(ThemeData theme, AppSemanticColors semantic) {
     if (_checkingInstalled) {
       return Row(
         mainAxisSize: MainAxisSize.min,
@@ -302,28 +300,21 @@ class _ClipboardScreenState extends State<ClipboardScreen>
       );
     }
     if (_helperInstalled) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.check_circle, size: 14, color: Colors.green),
-          const SizedBox(width: 4),
-          Text(tr('installed'),
-              style: const TextStyle(fontSize: 11, color: Colors.green)),
-        ],
+      return StatusPill(
+        label: tr('installed'),
+        color: semantic.success,
+        icon: Icons.check_circle,
       );
     }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Icon(Icons.warning_amber, size: 14, color: Colors.orange),
-        const SizedBox(width: 4),
-        Text(tr('notInstalledHint'),
-            style: const TextStyle(fontSize: 11, color: Colors.orange)),
-      ],
+    return StatusPill(
+      label: tr('notInstalledHint'),
+      color: semantic.warning,
+      icon: Icons.warning_amber,
     );
   }
 
-  Widget _buildInputCard(ThemeData theme, {required bool isOnline}) {
+  Widget _buildInputCard(ThemeData theme, AppSemanticColors semantic,
+      {required bool isOnline}) {
     final busy = _sending || _installing;
     return Card(
       margin: EdgeInsets.zero,
@@ -373,15 +364,15 @@ class _ClipboardScreenState extends State<ClipboardScreen>
                   isDense: true,
                   contentPadding: const EdgeInsets.all(12),
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide(color: theme.dividerColor),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderSide: BorderSide(color: semantic.borderSubtle),
                   ),
                   enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide(color: theme.dividerColor),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    borderSide: BorderSide(color: semantic.borderSubtle),
                   ),
                   focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     borderSide: BorderSide(
                         color: theme.colorScheme.primary, width: 1.5),
                   ),
@@ -395,7 +386,9 @@ class _ClipboardScreenState extends State<ClipboardScreen>
     );
   }
 
-  Widget _buildButtonsAndStatus(ThemeData theme, {required bool isOnline}) {
+  Widget _buildButtonsAndStatus(ThemeData theme, AppSemanticColors semantic,
+      {required bool isOnline}) {
+    final statusColor = _success ? semantic.success : semantic.danger;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Row(
@@ -438,8 +431,9 @@ class _ClipboardScreenState extends State<ClipboardScreen>
               label: Text(
                   _uninstalling ? tr('uninstalling') : tr('uninstallService')),
               style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.red,
-                side: const BorderSide(color: Colors.red),
+                foregroundColor: semantic.danger,
+                side: BorderSide(
+                    color: semantic.danger.withValues(alpha: 0.6)),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 textStyle: const TextStyle(fontSize: 12),
@@ -454,7 +448,7 @@ class _ClipboardScreenState extends State<ClipboardScreen>
                   Icon(
                     _success ? Icons.check_circle : Icons.error,
                     size: 16,
-                    color: _success ? Colors.green : Colors.red,
+                    color: statusColor,
                   ),
                   const SizedBox(width: 4),
                   Flexible(
@@ -462,7 +456,7 @@ class _ClipboardScreenState extends State<ClipboardScreen>
                       _status!,
                       style: TextStyle(
                         fontSize: 12,
-                        color: _success ? Colors.green : Colors.red,
+                        color: statusColor,
                       ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -478,7 +472,8 @@ class _ClipboardScreenState extends State<ClipboardScreen>
   }
 
   Widget _buildSentHistory(
-      ThemeData theme, List<SentClipboardEntryData> entries) {
+      ThemeData theme, AppSemanticColors semantic,
+      List<SentClipboardEntryData> entries) {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -505,14 +500,17 @@ class _ClipboardScreenState extends State<ClipboardScreen>
               ],
             ),
             const SizedBox(height: 8),
-            ...entries.take(10).map((item) => _buildHistoryItem(theme, item)),
+            ...entries
+                .take(10)
+                .map((item) => _buildHistoryItem(theme, semantic, item)),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildHistoryItem(ThemeData theme, SentClipboardEntryData item) {
+  Widget _buildHistoryItem(ThemeData theme, AppSemanticColors semantic,
+      SentClipboardEntryData item) {
     final time = item.sentAt;
     final timeStr =
         '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}:${time.second.toString().padLeft(2, '0')}';
@@ -559,7 +557,7 @@ class _ClipboardScreenState extends State<ClipboardScreen>
                     item.favorite ? Icons.star : Icons.star_border,
                     size: 18,
                     color: item.favorite
-                        ? Colors.amber
+                        ? semantic.warning
                         : theme.colorScheme.onSurfaceVariant,
                   ),
                 ),

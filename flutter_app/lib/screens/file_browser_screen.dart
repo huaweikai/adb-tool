@@ -21,6 +21,7 @@ import '../widgets/transfer_progress_overlay.dart';
 import '../widgets/file_sheet_actions.dart';
 import '../widgets/info_row.dart';
 import '../widgets/offline_guard.dart';
+import '../widgets/page_header_bar.dart';
 import '../mixins/device_reconnect_mixin.dart';
 import '../mixins/screen_capture_mixin.dart';
 import '../providers/test_session_provider.dart';
@@ -1000,50 +1001,122 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
           .contains(DeviceCapability.screenshot),
     );
     final semantic = AppSemanticColors.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg, vertical: 10),
-      decoration: BoxDecoration(
-        color: semantic.surfaceElevated,
-        border: Border(bottom: BorderSide(color: semantic.borderSubtle)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.home, size: 20),
-            onPressed: isTransferring ? null : _goHome,
-            tooltip: tr('rootDir'),
-          ),
-          const SizedBox(width: 4),
-          if (_history.isNotEmpty)
+    final quickPaths = (_selectedSerial != null &&
+            Device.isIosIdentity(_selectedSerial!))
+        ? _iosQuickPaths
+        : _quickPaths;
+    final configPaths =
+        context.read<TestConfigProvider>().currentApp?.filePaths ?? [];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PageHeaderBar(
+          children: [
             IconButton(
-              icon: const Icon(Icons.arrow_upward, size: 20),
-              onPressed: isTransferring ? null : _goUp,
-              tooltip: tr('parentDir'),
+              icon: const Icon(Icons.home, size: 20),
+              onPressed: isTransferring ? null : _goHome,
+              tooltip: tr('rootDir'),
+              visualDensity: VisualDensity.compact,
             ),
-          const SizedBox(width: 4),
-          for (final qp in (_selectedSerial != null &&
-                  Device.isIosIdentity(_selectedSerial!))
-              ? _iosQuickPaths
-              : _quickPaths)
-            _quickBtn(qp.$1, tr(qp.$2)),
-          ...() {
-            final configPaths =
-                context.read<TestConfigProvider>().currentApp?.filePaths ?? [];
-            return [
-              for (final fp in configPaths) _quickBtn(fp.path, fp.name),
-            ];
-          }(),
-          const SizedBox(width: 8),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            if (_history.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.arrow_upward, size: 20),
+                onPressed: isTransferring ? null : _goUp,
+                tooltip: tr('parentDir'),
+                visualDensity: VisualDensity.compact,
+              ),
+            for (final qp in quickPaths) _quickBtn(qp.$1, tr(qp.$2)),
+            for (final fp in configPaths) _quickBtn(fp.path, fp.name),
+            if (!_gridMode) _sortBtn(),
+            IconButton(
+              icon: Icon(_gridMode ? Icons.list : Icons.grid_view, size: 20),
+              onPressed: isTransferring
+                  ? null
+                  : () => setState(() => _gridMode = !_gridMode),
+              tooltip: _gridMode ? tr('listMode') : tr('gridMode'),
+              visualDensity: VisualDensity.compact,
+            ),
+            if (currentSerial != null && !Device.isIosIdentity(currentSerial))
+              isTransferring ? const SizedBox(width: 80) : buildRecordingButton(),
+            if (canScreenshot)
+              FilledButton.tonal(
+                onPressed:
+                    screenshotting || isTransferring ? null : takeScreenshot,
+                style: FilledButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  textStyle: const TextStyle(fontSize: 12),
+                ),
+                child: screenshotting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.camera_alt, size: 16),
+                          const SizedBox(width: 4),
+                          Text(tr('screenshot')),
+                        ],
+                      ),
+              ),
+            FilledButton.tonal(
+              onPressed: isTransferring ? null : _uploadFile,
+              style: FilledButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                textStyle: const TextStyle(fontSize: 12),
+              ),
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
+                  const Icon(Icons.upload_file, size: 16),
+                  const SizedBox(width: 4),
+                  Text(tr('upload')),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.refresh, size: 20),
+              onPressed: isTransferring ? null : _loadFiles,
+              tooltip: tr('refresh'),
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ),
+        // Dedicated horizontal breadcrumb bar so paths stay legible at any width.
+        Container(
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg, vertical: 5),
+          decoration: BoxDecoration(
+            color: semantic.surfaceSubtle,
+            border: Border(bottom: BorderSide(color: semantic.borderSubtle)),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Icon(Icons.folder_open,
+                    size: 14, color: theme.colorScheme.onSurfaceVariant),
+                const SizedBox(width: 6),
+                if (parts.isEmpty)
+                  Text(
+                    '/',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.primary,
+                    ),
+                  )
+                else
                   for (int i = 0; i < parts.length; i++) ...[
                     if (i > 0)
-                      const Icon(Icons.chevron_right,
-                          size: 14, color: Colors.grey),
+                      Icon(Icons.chevron_right,
+                          size: 14, color: theme.colorScheme.onSurfaceVariant),
                     InkWell(
                       borderRadius: BorderRadius.circular(AppRadius.xs),
                       onTap: !isTransferring && i < parts.length - 1
@@ -1073,72 +1146,11 @@ class _FileBrowserScreenState extends State<FileBrowserScreen>
                       ),
                     ),
                   ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          !_gridMode ? _sortBtn() : const SizedBox.shrink(),
-          const SizedBox(width: 4),
-          IconButton(
-            icon: Icon(_gridMode ? Icons.list : Icons.grid_view, size: 20),
-            onPressed: isTransferring
-                ? null
-                : () => setState(() => _gridMode = !_gridMode),
-            tooltip: _gridMode ? tr('listMode') : tr('gridMode'),
-          ),
-          const SizedBox(width: 4),
-          if (currentSerial != null && !Device.isIosIdentity(currentSerial))
-            isTransferring ? const SizedBox(width: 80) : buildRecordingButton(),
-          if (canScreenshot) ...[
-            const SizedBox(width: 4),
-            FilledButton.tonal(
-              onPressed:
-                  screenshotting || isTransferring ? null : takeScreenshot,
-              style: FilledButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                textStyle: const TextStyle(fontSize: 12),
-              ),
-              child: screenshotting
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.camera_alt, size: 16),
-                        const SizedBox(width: 4),
-                        Text(tr('screenshot')),
-                      ],
-                    ),
-            ),
-          ],
-          const SizedBox(width: 4),
-          FilledButton.tonal(
-            onPressed: isTransferring ? null : _uploadFile,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              textStyle: const TextStyle(fontSize: 12),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.upload_file, size: 16),
-                const SizedBox(width: 4),
-                Text(tr('upload')),
               ],
             ),
           ),
-          const SizedBox(width: 4),
-          IconButton(
-            icon: const Icon(Icons.refresh, size: 20),
-            onPressed: isTransferring ? null : _loadFiles,
-            tooltip: tr('refresh'),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 

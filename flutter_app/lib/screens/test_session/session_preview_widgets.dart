@@ -179,20 +179,20 @@ Widget previewIssueItem(ThemeData theme, TestSessionIssue issue) {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               StatusPill(
                 label: severityLabel(issue.severity),
                 color: sevColor,
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  issue.title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                  ),
+              Text(
+                issue.title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
                 ),
               ),
             ],
@@ -298,23 +298,30 @@ Widget previewArtifactItem(
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                a.name,
-                style: TextStyle(fontSize: 12, fontFamily: AppFontFamily.mono),
-                overflow: TextOverflow.ellipsis,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    a.name,
+                    style:
+                        TextStyle(fontSize: 12, fontFamily: AppFontFamily.mono),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (a.size > 0) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      fmtBytes(a.size),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFamily: AppFontFamily.mono,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-            if (a.size > 0) ...[
-              const SizedBox(width: 8),
-              Text(
-                fmtBytes(a.size),
-                style: TextStyle(
-                  fontSize: 11,
-                  fontFamily: AppFontFamily.mono,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
           ],
         ),
       ),

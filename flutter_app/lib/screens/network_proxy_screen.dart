@@ -254,7 +254,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: AppSemanticColors.of(context).danger),
         );
       }
     } finally {
@@ -314,7 +316,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: AppSemanticColors.of(context).danger),
         );
       }
     }
@@ -335,7 +339,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: AppSemanticColors.of(context).danger),
         );
       }
     }
@@ -371,7 +377,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Error: $e'),
+              backgroundColor: AppSemanticColors.of(context).danger),
         );
       }
     }
@@ -956,8 +964,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                             rule.urlPattern,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
+                            style: TextStyle(
+                              fontFamily: AppFontFamily.mono,
                               fontSize: 11,
                             ),
                           ),
@@ -987,10 +995,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                 },
                               ),
                               IconButton(
-                                icon: const Icon(
+                                icon: Icon(
                                   Icons.delete,
                                   size: 18,
-                                  color: Colors.red,
+                                  color: AppSemanticColors.of(ctx).danger,
                                 ),
                                 onPressed: () async {
                                   await _api.deleteMockRule(rule.id);
@@ -1154,8 +1162,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       TextField(
                         controller: headersCtrl,
                         maxLines: 2,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
+                        style: TextStyle(
+                          fontFamily: AppFontFamily.mono,
                           fontSize: 12,
                         ),
                         decoration: InputDecoration(
@@ -1167,8 +1175,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       TextField(
                         controller: bodyCtrl,
                         maxLines: 6,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
+                        style: TextStyle(
+                          fontFamily: AppFontFamily.mono,
                           fontSize: 12,
                         ),
                         decoration: InputDecoration(
@@ -1364,29 +1372,32 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   Color _getStatusColor(int code) {
-    if (code >= 200 && code < 300) return Colors.green;
-    if (code >= 300 && code < 400) return Colors.blue;
-    if (code >= 400 && code < 500) return Colors.orange;
-    if (code >= 500) return Colors.red;
-    return Colors.grey;
+    final semantic = AppSemanticColors.of(context);
+    if (code >= 200 && code < 300) return semantic.success;
+    if (code >= 300 && code < 400) return semantic.info;
+    if (code >= 400 && code < 500) return semantic.warning;
+    if (code >= 500) return semantic.danger;
+    return Theme.of(context).colorScheme.onSurfaceVariant;
   }
 
   Color _getMethodColor(String method) {
+    final semantic = AppSemanticColors.of(context);
+    final theme = Theme.of(context);
     switch (method.toUpperCase()) {
       case 'GET':
-        return Colors.blue;
+        return semantic.info;
       case 'POST':
-        return Colors.green;
+        return semantic.success;
       case 'PUT':
-        return Colors.orange;
+        return semantic.warning;
       case 'DELETE':
-        return Colors.red;
+        return semantic.danger;
       case 'PATCH':
-        return Colors.purple;
+        return theme.colorScheme.tertiary;
       case 'CONNECT':
-        return Colors.teal;
+        return theme.colorScheme.secondary;
       default:
-        return Colors.grey;
+        return theme.colorScheme.onSurfaceVariant;
     }
   }
 
@@ -1414,33 +1425,33 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           s.statusCode.toString().contains(q);
     }).toList();
 
-    return Scaffold(
-      body: Column(
-        children: [
-          // Header Bar
-          PageHeaderBar(
-            children: [
-              // Live running status pill
-              StatusPill(
-                label: running
-                    ? tr('networkProxy.statusRunning')
-                    : tr('networkProxy.statusStopped'),
-                color: running
-                    ? AppSemanticColors.of(context).success
-                    : theme.colorScheme.onSurfaceVariant,
-                showDot: true,
-              ),
-              // Start / Stop Proxy Button
-                ElevatedButton.icon(
-                  onPressed: _loading ? null : _toggleProxy,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: running ? Colors.red.shade700 : Colors.teal,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
+    final semantic = AppSemanticColors.of(context);
+    return Column(
+      children: [
+        // Header Bar
+        PageHeaderBar(
+          children: [
+            // Live running status pill
+            StatusPill(
+              label: running
+                  ? tr('networkProxy.statusRunning')
+                  : tr('networkProxy.statusStopped'),
+              color: running
+                  ? semantic.success
+                  : theme.colorScheme.onSurfaceVariant,
+              showDot: true,
+            ),
+            // Start / Stop Proxy Button
+              ElevatedButton.icon(
+                onPressed: _loading ? null : _toggleProxy,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: running ? semantic.danger : semantic.success,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
                   ),
+                ),
                   icon: Icon(running ? Icons.stop : Icons.play_arrow, size: 18),
                   label: Text(
                     running
@@ -1885,7 +1896,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         width: _draggingSplit ? 2 : 1,
                         color: _draggingSplit
                             ? theme.colorScheme.primary
-                            : theme.dividerColor,
+                            : semantic.borderSubtle,
                       ),
                     ),
                   ),
@@ -1906,7 +1917,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             ),
           ),
         ],
-      ),
     );
   }
 
@@ -2296,7 +2306,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               Expanded(
                 child: SelectableText(
                   item.value,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  style: TextStyle(fontFamily: AppFontFamily.mono, fontSize: 12),
                 ),
               ),
             ],
@@ -2343,7 +2353,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 child: SelectableText(
                   e.value,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                  style:
+                      TextStyle(fontFamily: AppFontFamily.mono, fontSize: 11.5),
                 ),
               ),
             ],

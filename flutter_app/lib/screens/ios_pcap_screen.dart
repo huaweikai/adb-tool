@@ -229,7 +229,8 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.phone_iphone, size: 64, color: Colors.grey),
+            Icon(Icons.phone_iphone,
+                size: 64, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(height: 16),
             Text(tr('iosPcapOffline'), style: theme.textTheme.titleMedium),
           ],
@@ -429,7 +430,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           icon: Icons.timer_outlined,
                           title: tr('iosPcapDuration'),
                           value: _formatDuration(_status?.duration ?? 0),
-                          color: Colors.blue,
+                          color: semantic.info,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -438,7 +439,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           icon: Icons.alt_route,
                           title: tr('iosPcapPackets'),
                           value: '${_status?.packets ?? 0}',
-                          color: Colors.purple,
+                          color: theme.colorScheme.tertiary,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -447,7 +448,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           icon: Icons.storage_outlined,
                           title: tr('iosPcapDataSize'),
                           value: _formatBytes(_status?.bytes ?? 0),
-                          color: Colors.teal,
+                          color: semantic.success,
                         ),
                       ),
                     ],
@@ -465,7 +466,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                             icon: const Icon(Icons.fiber_manual_record, color: Colors.white, size: 18),
                             label: Text(tr('iosPcapStart')),
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.green.shade600,
+                              backgroundColor: semantic.success,
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                             ),
@@ -477,7 +478,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                           icon: const Icon(Icons.stop, color: Colors.white, size: 18),
                           label: Text(tr('iosPcapStop')),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.red.shade600,
+                            backgroundColor: semantic.danger,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                           ),
@@ -505,7 +506,10 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                     const SizedBox(height: 16),
                     Text(
                       '${tr('file')}: ${_status!.filePath}',
-                      style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey.shade600),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: AppFontFamily.mono,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ],
@@ -597,19 +601,19 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
                 children: [
                   _HighlightItem(
                     icon: Icons.verified_user_outlined,
-                    color: Colors.green,
+                    color: semantic.success,
                     text: tr('iosPcapTipNoProxy'),
                   ),
                   const Divider(height: 20),
                   _HighlightItem(
                     icon: Icons.tag,
-                    color: Colors.blue,
+                    color: semantic.info,
                     text: tr('iosPcapTipProcess'),
                   ),
                   const Divider(height: 20),
                   _HighlightItem(
                     icon: Icons.lan_outlined,
-                    color: Colors.purple,
+                    color: theme.colorScheme.tertiary,
                     text: tr('iosPcapTipAllProtocols'),
                   ),
                 ],
