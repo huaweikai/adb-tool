@@ -14,6 +14,7 @@ import 'dart:async';
 import 'package:adb_tool/screens/home_screen.dart';
 import 'package:flutter/material.dart';
 import '../db/database.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../providers/test_session_provider.dart';
 import '../services/screen_record_owner.dart';
@@ -164,9 +165,9 @@ class _RecordingOverlayState extends State<RecordingOverlay> {
         children: [
           Text(
             r.elapsedLabel,
-            style: const TextStyle(
+            style: TextStyle(
               color: Colors.white,
-              fontFamily: 'Menlo',
+              fontFamily: AppFontFamily.mono,
               fontSize: 13,
             ),
           ),
@@ -230,8 +231,8 @@ class _RecordingOverlayState extends State<RecordingOverlay> {
               const SizedBox(width: 8),
               Text(
                 r.elapsedLabel,
-                style: const TextStyle(
-                  fontFamily: 'Menlo',
+                style: TextStyle(
+                  fontFamily: AppFontFamily.mono,
                   fontSize: 12,
                   color: Colors.red,
                 ),

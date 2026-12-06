@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 
 class WatermarkOpts {
@@ -202,7 +203,7 @@ Future<Uint8List> _drawOverlay(
           color: const Color(0xFFFFFFFF),
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
-          fontFamily: 'Menlo',
+          fontFamily: AppFontFamily.mono,
           background: Paint()..color = const Color(0x88000000),
         ),
       ),

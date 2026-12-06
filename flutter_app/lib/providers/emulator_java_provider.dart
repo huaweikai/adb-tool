@@ -144,7 +144,7 @@ class EmulatorJavaProvider extends ChangeNotifier {
   Future<bool> restoreFromDB() async {
     if (_db == null) return false;
 
-    final savedPath = await _db!.appStatesDao.getSelectedJavaPath();
+    final savedPath = await _db.appStatesDao.getSelectedJavaPath();
     if (savedPath == null || savedPath.isEmpty) return false;
 
     debugPrint('[EmulatorJavaProvider] Restoring Java path from DB: $savedPath');

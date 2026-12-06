@@ -2,6 +2,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:adb_tool/design/design_tokens.dart';
 import 'package:adb_tool/i18n.dart';
 import 'package:adb_tool/models/emulator_instance.dart';
 import 'package:adb_tool/providers/emulator_instance_provider.dart';
@@ -561,8 +562,8 @@ class _LogContentState extends State<_LogContent> {
             padding: const EdgeInsets.symmetric(vertical: 1),
             child: Text(
               widget.lines[i],
-              style: const TextStyle(
-                fontFamily: 'Menlo',
+              style: TextStyle(
+                fontFamily: AppFontFamily.mono,
                 fontSize: 11,
               ),
             ),

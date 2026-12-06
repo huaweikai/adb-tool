@@ -21,6 +21,7 @@
 //   the settings panel via the `shortcut_mod` option.
 import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 
 class ScrcpyShortcutReference extends StatelessWidget {
@@ -245,7 +246,7 @@ class _Kbd extends StatelessWidget {
             s,
             style: theme.textTheme.labelSmall?.copyWith(
               color: fg,
-              fontFamily: 'monospace',
+              fontFamily: AppFontFamily.mono,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),

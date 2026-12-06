@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../design/design_tokens.dart';
 
 /// A two-column label:value row used in info / detail dialogs.
 class InfoRow extends StatelessWidget {
@@ -30,7 +31,7 @@ class InfoRow extends StatelessWidget {
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
+              style: TextStyle(fontSize: 12, fontFamily: AppFontFamily.mono),
             ),
           ),
         ],

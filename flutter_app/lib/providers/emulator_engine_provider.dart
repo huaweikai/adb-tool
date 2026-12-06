@@ -113,7 +113,7 @@ class EmulatorEngineProvider extends ChangeNotifier {
   Future<bool> restoreFromDB() async {
     if (_db == null) return false;
 
-    final savedPath = await _db!.appStatesDao.getSelectedSDKPath();
+    final savedPath = await _db.appStatesDao.getSelectedSDKPath();
     if (savedPath == null || savedPath.isEmpty) return false;
 
     debugPrint('[EmulatorEngineProvider] Restoring SDK path from DB: $savedPath');

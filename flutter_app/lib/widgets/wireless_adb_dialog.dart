@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../services/api_client.dart';
 import '../providers/device_provider.dart';
@@ -340,7 +341,8 @@ class WirelessAdbDialogState extends State<WirelessAdbDialog> {
                 ),
                 child: SelectableText(
                   _result!,
-                  style: const TextStyle(fontSize: 12, fontFamily: 'Menlo'),
+                  style:
+                      TextStyle(fontSize: 12, fontFamily: AppFontFamily.mono),
                 ),
               ),
             ],

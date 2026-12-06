@@ -1,6 +1,8 @@
 package emulator
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,7 +19,14 @@ func TestBuildSDKManagerEnvSetsAndroidHomeAndSDKRoot(t *testing.T) {
 	}
 }
 
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	_ = os.Unsetenv(key)
+}
+
 func TestBuildSDKManagerEnvOmitsJavaHomeWhenJavaPathEmpty(t *testing.T) {
+	unsetEnvForTest(t, "JAVA_HOME")
 	env := buildSDKManagerEnv("/tmp/sdk", "")
 
 	for _, e := range env {
@@ -28,6 +37,7 @@ func TestBuildSDKManagerEnvOmitsJavaHomeWhenJavaPathEmpty(t *testing.T) {
 }
 
 func TestBuildSDKManagerEnvDerivesJavaHomeFromJavaPath(t *testing.T) {
+	unsetEnvForTest(t, "JAVA_HOME")
 	cases := []struct {
 		name      string
 		javaPath  string
@@ -53,7 +63,7 @@ func TestBuildSDKManagerEnvDerivesJavaHomeFromJavaPath(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := buildSDKManagerEnv("/tmp/sdk", tc.javaPath)
-			wantEntry := "JAVA_HOME=" + tc.wantJHome
+			wantEntry := "JAVA_HOME=" + filepath.FromSlash(tc.wantJHome)
 
 			var found string
 			var count int
@@ -104,7 +114,7 @@ func TestBuildSDKManagerEnvOverridesInheritedAndroidHome(t *testing.T) {
 
 	wantAH := "ANDROID_HOME=/Users/test/.adb-tool/sdk"
 	wantSR := "ANDROID_SDK_ROOT=/Users/test/.adb-tool/sdk"
-	wantJH := "JAVA_HOME=/usr"
+	wantJH := "JAVA_HOME=" + filepath.FromSlash("/usr")
 
 	if lastAndroidHome != wantAH {
 		t.Errorf("last ANDROID_HOME entry = %q, want %q (sdkmanager would see the older blocked value)", lastAndroidHome, wantAH)

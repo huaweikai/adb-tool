@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 
 class DisconnectedBanner extends StatelessWidget {
@@ -49,7 +50,7 @@ class DisconnectedBanner extends StatelessWidget {
                       text: ' $serial',
                       style: TextStyle(
                         color: Colors.orange.shade700,
-                        fontFamily: 'Menlo',
+                        fontFamily: AppFontFamily.mono,
                         fontSize: 11,
                       ),
                     ),

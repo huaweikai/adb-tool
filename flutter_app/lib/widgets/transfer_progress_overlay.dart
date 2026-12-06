@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../widgets/file_transfer.dart';
 
@@ -63,8 +64,9 @@ class TransferProgressOverlay extends StatelessWidget {
                       ),
                     ),
                     Text(percent,
-                        style: const TextStyle(
-                            fontFamily: 'Menlo', fontWeight: FontWeight.w600)),
+                        style: TextStyle(
+                            fontFamily: AppFontFamily.mono,
+                            fontWeight: FontWeight.w600)),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -72,7 +74,8 @@ class TransferProgressOverlay extends StatelessWidget {
                   transfer.fileName,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontFamily: 'Menlo', fontSize: 12),
+                  style:
+                      TextStyle(fontFamily: AppFontFamily.mono, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
                 progress == null
@@ -94,7 +97,7 @@ class TransferProgressOverlay extends StatelessWidget {
                       '${formatBytes(transfer.sent)} / ${transfer.total > 0 ? formatBytes(transfer.total) : tr('unknownSize')}',
                       style: TextStyle(
                         fontSize: 11,
-                        fontFamily: 'Menlo',
+                        fontFamily: AppFontFamily.mono,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),

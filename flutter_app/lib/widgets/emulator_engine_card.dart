@@ -9,6 +9,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../providers/emulator_engine_provider.dart';
 import '../services/api_client.dart';
@@ -196,7 +197,10 @@ class _EmulatorEngineCardState extends State<EmulatorEngineCard> {
               const SizedBox(height: 6),
               Text(
                 invalidPath,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.grey),
+                style: TextStyle(
+                    fontFamily: AppFontFamily.mono,
+                    fontSize: 11,
+                    color: Colors.grey),
               ),
             ],
           ),
@@ -687,7 +691,7 @@ Widget _infoChip(IconData icon, String label, {required bool isReady}) {
           const SizedBox(width: 4),
           Text(
             path,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+            style: TextStyle(fontFamily: AppFontFamily.mono, fontSize: 11),
           ),
           const SizedBox(width: 8),
           Text(
@@ -1201,8 +1205,8 @@ Widget _infoChip(IconData icon, String label, {required bool isReady}) {
                         padding: const EdgeInsets.only(bottom: 4),
                         child: RichText(
                           text: TextSpan(
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
+                            style: TextStyle(
+                              fontFamily: AppFontFamily.mono,
                               fontSize: 11,
                               height: 1.4,
                             ),

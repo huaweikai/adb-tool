@@ -849,8 +849,8 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                         ),
                       ),
                       Text(percent,
-                          style: const TextStyle(
-                              fontFamily: 'Menlo',
+                          style: TextStyle(
+                              fontFamily: AppFontFamily.mono,
                               fontWeight: FontWeight.w600)),
                     ],
                   ),
@@ -859,7 +859,8 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                     state.fileName,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontFamily: 'Menlo', fontSize: 12),
+                    style:
+                        TextStyle(fontFamily: AppFontFamily.mono, fontSize: 12),
                   ),
                   const SizedBox(height: 12),
                   progress == null
@@ -881,7 +882,7 @@ class _AppManagerScreenState extends State<AppManagerScreen>
                         '${formatBytes(state.sent)} / ${state.total > 0 ? formatBytes(state.total) : tr('unknownSize')}',
                         style: TextStyle(
                           fontSize: 11,
-                          fontFamily: 'Menlo',
+                          fontFamily: AppFontFamily.mono,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),

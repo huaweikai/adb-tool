@@ -724,8 +724,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
                               'CN: ${item.commonName}  |  ${item.notBefore} ~ ${item.notAfter}',
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
+                              style: TextStyle(
+                                fontFamily: AppFontFamily.mono,
                                 fontSize: 11,
                               ),
                               overflow: TextOverflow.ellipsis,
