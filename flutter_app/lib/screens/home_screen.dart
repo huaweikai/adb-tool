@@ -894,28 +894,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: ValueListenableBuilder<double>(
         valueListenable: _sidebarWidth,
         builder: (context, width, _) {
-          final currentWidth = effectiveCollapsed
-              ? _collapsedSidebarWidth
-              : width.clamp(_minSidebarWidth, maxAllowedWidth);
+          final expandedWidth = width.clamp(_minSidebarWidth, maxAllowedWidth);
+          final currentWidth =
+              effectiveCollapsed ? _collapsedSidebarWidth : expandedWidth;
           // Duration: 0 during drag (instant feedback), 150ms on collapse toggle
           // so the width animates smoothly without per-frame lag while dragging.
           return AnimatedContainer(
             duration: _isDragging ? Duration.zero : _sidebarAnimDuration,
             curve: Curves.easeOutCubic,
             width: currentWidth,
-            child: Stack(
-              children: [
-                effectiveCollapsed
-                    ? _buildCollapsedSidebar(theme, devices)
-                    : _buildSidebar(context, devices, online),
-                if (!effectiveCollapsed)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    bottom: 0,
-                    child: _buildDragHandle(theme),
-                  ),
-              ],
+            child: ClipRect(
+              child: Stack(
+                children: [
+                  effectiveCollapsed
+                      ? _buildCollapsedSidebar(theme, devices)
+                      : OverflowBox(
+                          alignment: Alignment.topLeft,
+                          minWidth: expandedWidth,
+                          maxWidth: expandedWidth,
+                          child: _buildSidebar(
+                            context,
+                            devices,
+                            online,
+                            expandedWidth,
+                          ),
+                        ),
+                  if (!effectiveCollapsed)
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      child: _buildDragHandle(theme),
+                    ),
+                ],
+              ),
             ),
           );
         },
@@ -1208,13 +1220,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildSidebar(
-      BuildContext context, List<SavedDevice> devices, bool online) {
+    BuildContext context,
+    List<SavedDevice> devices,
+    bool online,
+    double sidebarWidth,
+  ) {
     final theme = Theme.of(context);
     final deviceProvider = context.read<DeviceProvider>();
     final api = context.read<ApiClient>();
 
     return Container(
-      width: _sidebarWidth.value,
+      width: sidebarWidth,
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         border: Border(right: BorderSide(color: theme.dividerColor)),
