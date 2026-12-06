@@ -1,6 +1,6 @@
-param(
+﻿param(
   [ValidateSet('Debug','Release')][string]$Mode = 'Release',
-  [string]$ProductVersion = '0.0.0',
+  [string]$ProductVersion = '1.4.0',
   [string]$PythonExecutable
 )
 
