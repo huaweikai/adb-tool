@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -103,6 +104,13 @@ public class MainActivity extends Activity {
                 sendRequest("GET", urlInput.getText().toString().trim(), null)));
         row3.addView(makeActionButton("Refresh Proxy", v -> refreshProxyInfo()));
         root.addView(row3);
+
+        // Crash test row (for verifying ADB Tool auto crash watcher)
+        LinearLayout crashRow = makeButtonRow();
+        crashRow.addView(makeDangerButton("Java Crash", v -> triggerJavaCrash()));
+        crashRow.addView(makeDangerButton("Thread Crash", v -> triggerWorkerCrash()));
+        crashRow.addView(makeDangerButton("ANR (8s)", v -> triggerAnr()));
+        root.addView(crashRow);
 
         // Result output
         ScrollView scrollView = new ScrollView(this);
@@ -220,6 +228,34 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void triggerJavaCrash() {
+        Log.i("ProxyDemo", "User tapped Java Crash button (intentional test crash)");
+        String nothing = null;
+        //noinspection ConstantConditions
+        nothing.length();
+    }
+
+    private void triggerWorkerCrash() {
+        Log.i("ProxyDemo", "User tapped Thread Crash button (intentional worker thread crash)");
+        Thread t = new Thread(() -> {
+            RuntimeException cause = new IllegalArgumentException("Simulated invalid payload from proxy demo");
+            throw new IllegalStateException("Intentional background thread crash for ADB Tool watcher test", cause);
+        }, "ProxyDemo-CrashWorker");
+        t.start();
+    }
+
+    private void triggerAnr() {
+        Log.i("ProxyDemo", "User tapped ANR button — blocking main thread for 8s; tap screen to trigger ANR");
+        resultView.setText("Blocking main thread for 8s... Tap screen repeatedly to trigger ANR.");
+        mainHandler.post(() -> {
+            try {
+                Thread.sleep(8000);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
     private LinearLayout makeButtonRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -241,6 +277,12 @@ public class MainActivity extends Activity {
         lp.leftMargin = dp(4);
         lp.rightMargin = dp(4);
         btn.setLayoutParams(lp);
+        return btn;
+    }
+
+    private Button makeDangerButton(String text, android.view.View.OnClickListener listener) {
+        Button btn = makeActionButton(text, listener);
+        btn.setTextColor(Color.parseColor("#B91C1C"));
         return btn;
     }
 
