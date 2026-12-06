@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../../db/database.dart';
 import '../../db/dao/saved_devices_dao.dart';
+import '../../design/design_tokens.dart';
 import '../../i18n.dart';
 import '../../models/device.dart';
 import '../../models/test_session.dart';
@@ -17,6 +18,7 @@ import '../../providers/locale_provider.dart';
 import '../../providers/test_session_provider.dart';
 import '../../services/api_client.dart';
 import '../../utils/time_formatters.dart';
+import '../../widgets/page_header_bar.dart';
 import '../../widgets/safe_dialog.dart';
 import '../../widgets/session_timeline_item.dart';
 import '../../widgets/offline_guard.dart';
@@ -154,6 +156,7 @@ class _TestSessionActiveContentState extends State<TestSessionActiveContent>
     context.watch<LocaleProvider>();
     final session = provider.currentSession;
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     // Watch device connection so every toolbar button rebuilds with the
     // correct enabled state when the device goes online/offline.
     final devices = context.watch<DeviceProvider>();
@@ -195,100 +198,93 @@ class _TestSessionActiveContentState extends State<TestSessionActiveContent>
         // ── Offline banner (only renders when device is offline) ──
         if (currentSerial != null) OfflineBanner(serial: currentSerial),
         // ── Compact toolbar (no hub nav buttons) ─────────────────
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLow,
-            border: Border(bottom: BorderSide(color: theme.dividerColor)),
-          ),
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
+        PageHeaderBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              // Session name + status badge
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.green.withAlpha(30),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.fiber_manual_record,
-                        color: Colors.green, size: 10),
-                    const SizedBox(width: 4),
-                    Text(
-                      session.name,
-                      style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w600),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
+              StatusPill(
+                label: session.name,
+                color: semantic.success,
+                showDot: true,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: AppSpacing.sm),
               _ElapsedLabel(
                 startedAt: session.startedAt,
-                style: theme.textTheme.bodySmall,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontFamily: AppFontFamily.mono,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-              const SizedBox(width: 8),
-              // Record
-              if (canRecord) ...[
-                if (isOtherOwnerRecording())
-                  _btn(null, Icons.fiber_manual_record,
-                      tr('recordInProgressOther'), null, grey: true)
-                else if (isOurSaving)
-                  _btn(null, null, tr('recordSaving'), null, spinner: true)
-                else if (isOurRecording)
-                  _btn(
-                      theme.colorScheme.error,
-                      Icons.stop,
-                      fmtDuration(elapsedSeconds),
-                      isOnline ? stopRecording : null)
-                else
-                  _btn(
-                      null,
-                      Icons.fiber_manual_record,
-                      tr('record'),
-                      (!_busy && isOnline)
-                          ? startRecording
-                          : null),
-              ],
-              // Screenshot
-              if (canScreenshot)
-                _buildScreenshotButton(theme, isOnline: isOnline),
-              // Logcat
-              if (canLiveLogs) ...[
-                if (_logcatRunning)
-                  _btn(
-                      theme.colorScheme.primary,
-                      Icons.stop,
-                      fmtDuration(_logcatSeconds),
-                      (_busy || !isOnline) ? null : _stopLogcat)
-                else
-                  _btn(
-                      null,
-                      Icons.list_alt,
-                      tr('logcat'),
-                      (currentSerial != null && !_busy && isOnline)
-                          ? _startLogcat
-                          : null),
-              ],
-              // Issue
-              _btn(null, Icons.bug_report_outlined, tr('markIssue'),
-                  (!_busy && isOnline) ? _showIssueDialog : null),
-              // Note
-              _btn(null, Icons.note_add_outlined, tr('addNote'),
-                  (!_busy && isOnline) ? _showNoteDialog : null),
-              // Finish — finishSession itself does not need a live
-              // device (it just closes the session row), so leave it
-              // enabled when offline.
-              _btn(Colors.orange, Icons.stop_circle_outlined,
-                  tr('finishSession'), !_busy ? _finishSession : null),
             ],
           ),
+          children: [
+            // Record
+            if (canRecord) ...[
+              if (isOtherOwnerRecording())
+                _btn(theme, null, Icons.fiber_manual_record,
+                    tr('recordInProgressOther'), null,
+                    muted: true)
+              else if (isOurSaving)
+                _btn(theme, null, null, tr('recordSaving'), null, spinner: true)
+              else if (isOurRecording)
+                _btn(theme, semantic.danger, Icons.stop,
+                    fmtDuration(elapsedSeconds),
+                    isOnline ? stopRecording : null)
+              else
+                _btn(
+                    theme,
+                    null,
+                    Icons.fiber_manual_record,
+                    tr('record'),
+                    (!_busy && isOnline) ? startRecording : null),
+            ],
+            // Screenshot
+            if (canScreenshot)
+              _buildScreenshotButton(theme, isOnline: isOnline),
+            // Logcat
+            if (canLiveLogs) ...[
+              if (_logcatRunning)
+                _btn(theme, theme.colorScheme.primary, Icons.stop,
+                    fmtDuration(_logcatSeconds),
+                    (_busy || !isOnline) ? null : _stopLogcat)
+              else
+                _btn(
+                    theme,
+                    null,
+                    Icons.list_alt,
+                    tr('logcat'),
+                    (currentSerial != null && !_busy && isOnline)
+                        ? _startLogcat
+                        : null),
+            ],
+            // Issue
+            _btn(theme, null, Icons.bug_report_outlined, tr('markIssue'),
+                (!_busy && isOnline) ? _showIssueDialog : null),
+            // Note
+            _btn(theme, null, Icons.note_add_outlined, tr('addNote'),
+                (!_busy && isOnline) ? _showNoteDialog : null),
+            // Finish — finishSession itself does not need a live
+            // device (it just closes the session row), so leave it
+            // enabled when offline.
+            OutlinedButton.icon(
+              onPressed: !_busy ? _finishSession : null,
+              icon: Icon(Icons.stop_circle_outlined,
+                  size: 14, color: semantic.warning),
+              label: Text(
+                tr('finishSession'),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: semantic.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: semantic.warning.withValues(alpha: 0.6)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              ),
+            ),
+          ],
         ),
         // ── Timeline + side panel ───────────────────────────────
         Expanded(
@@ -296,7 +292,7 @@ class _TestSessionActiveContentState extends State<TestSessionActiveContent>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(flex: 3, child: _timeline!),
-              VerticalDivider(width: 1, color: theme.dividerColor),
+              VerticalDivider(width: 1, color: semantic.borderSubtle),
               Expanded(flex: 2, child: _sidePanel!),
             ],
           ),
@@ -305,9 +301,11 @@ class _TestSessionActiveContentState extends State<TestSessionActiveContent>
     );
   }
 
-  Widget _btn(Color? bg, IconData? icon, String label, VoidCallback? onPressed,
-      {bool grey = false, bool spinner = false}) {
+  Widget _btn(ThemeData theme, Color? bg, IconData? icon, String label,
+      VoidCallback? onPressed,
+      {bool muted = false, bool spinner = false}) {
     if (onPressed == null) {
+      final mutedColor = muted ? theme.colorScheme.onSurfaceVariant : null;
       return FilledButton.tonalIcon(
         onPressed: null,
         icon: spinner
@@ -315,9 +313,8 @@ class _TestSessionActiveContentState extends State<TestSessionActiveContent>
                 width: 12,
                 height: 12,
                 child: CircularProgressIndicator(strokeWidth: 2))
-            : Icon(icon, size: 14, color: grey ? Colors.grey : null),
-        label: Text(label,
-            style: TextStyle(fontSize: 11, color: grey ? Colors.grey : null)),
+            : Icon(icon, size: 14, color: mutedColor),
+        label: Text(label, style: TextStyle(fontSize: 11, color: mutedColor)),
         style: FilledButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
       );
@@ -336,6 +333,7 @@ class _TestSessionActiveContentState extends State<TestSessionActiveContent>
       style: bg != null
           ? FilledButton.styleFrom(
               backgroundColor: bg,
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6))
           : FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6)),

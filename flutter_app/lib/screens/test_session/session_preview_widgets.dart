@@ -7,9 +7,18 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../design/design_tokens.dart';
 import '../../i18n.dart';
 import '../../models/test_session.dart';
 import '../../utils/time_formatters.dart';
+import '../../widgets/page_header_bar.dart';
+
+AppSemanticColors _semanticFromTheme(ThemeData theme) {
+  return theme.extension<AppSemanticColors>() ??
+      (theme.brightness == Brightness.dark
+          ? AppSemanticColors.dark
+          : AppSemanticColors.light);
+}
 
 Widget previewSectionTitle(ThemeData theme, String title) {
   return Padding(
@@ -22,18 +31,20 @@ Widget previewSectionTitle(ThemeData theme, String title) {
 }
 
 Widget previewInfoCard(ThemeData theme, List<Widget> children) {
+  final semantic = _semanticFromTheme(theme);
   return Container(
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(
-      color: theme.colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: theme.dividerColor),
+      color: semantic.surfaceElevated,
+      borderRadius: BorderRadius.circular(AppRadius.lg),
+      border: Border.all(color: semantic.borderSubtle),
     ),
     child: Column(children: children),
   );
 }
 
-Widget previewKv(BuildContext ctx, String label, String value) {
+Widget previewKv(BuildContext ctx, String label, String value,
+    {bool mono = false}) {
   return Padding(
     padding: const EdgeInsets.symmetric(vertical: 4),
     child: Row(
@@ -50,7 +61,13 @@ Widget previewKv(BuildContext ctx, String label, String value) {
           ),
         ),
         Expanded(
-          child: Text(value, style: const TextStyle(fontSize: 12)),
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontFamily: mono ? AppFontFamily.mono : null,
+            ),
+          ),
         ),
       ],
     ),
@@ -62,19 +79,24 @@ Widget previewPlanItem(
   TestSessionPlanItem item, {
   VoidCallback? onStatusChange,
 }) {
+  final semantic = _semanticFromTheme(theme);
   return Card(
     elevation: 0,
     margin: const EdgeInsets.only(bottom: 6),
-    color: theme.colorScheme.surfaceContainerLow,
+    color: semantic.surfaceElevated,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      side: BorderSide(color: semantic.borderSubtle),
+    ),
     child: InkWell(
       onTap: onStatusChange,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadius.md),
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            planStatusIcon(item.status),
+            planStatusIcon(item.status, theme: theme),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -102,7 +124,7 @@ Widget previewPlanItem(
                         item.message,
                         style: TextStyle(
                           fontSize: 12,
-                          color: theme.colorScheme.error,
+                          color: semantic.danger,
                         ),
                       ),
                     ),
@@ -122,7 +144,9 @@ Widget previewPlanItem(
   );
 }
 
-Widget planStatusIcon(TestSessionPlanStatus status) {
+Widget planStatusIcon(TestSessionPlanStatus status, {ThemeData? theme}) {
+  final semantic =
+      theme != null ? _semanticFromTheme(theme) : AppSemanticColors.dark;
   return Icon(
     switch (status) {
       TestSessionPlanStatus.pending => Icons.radio_button_unchecked,
@@ -131,18 +155,25 @@ Widget planStatusIcon(TestSessionPlanStatus status) {
     },
     size: 16,
     color: switch (status) {
-      TestSessionPlanStatus.pending => Colors.grey,
-      TestSessionPlanStatus.passed => Colors.green,
-      TestSessionPlanStatus.failed => Colors.red,
+      TestSessionPlanStatus.pending =>
+        theme?.colorScheme.onSurfaceVariant ?? const Color(0xFF8B949E),
+      TestSessionPlanStatus.passed => semantic.success,
+      TestSessionPlanStatus.failed => semantic.danger,
     },
   );
 }
 
 Widget previewIssueItem(ThemeData theme, TestSessionIssue issue) {
+  final semantic = _semanticFromTheme(theme);
+  final sevColor = severityColor(issue.severity, theme: theme);
   return Card(
     elevation: 0,
     margin: const EdgeInsets.only(bottom: 6),
-    color: theme.colorScheme.surfaceContainerLow,
+    color: semantic.surfaceElevated,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      side: BorderSide(color: semantic.borderSubtle),
+    ),
     child: Padding(
       padding: const EdgeInsets.all(10),
       child: Column(
@@ -150,20 +181,9 @@ Widget previewIssueItem(ThemeData theme, TestSessionIssue issue) {
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: severityColor(issue.severity).withAlpha(35),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  severityLabel(issue.severity),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: severityColor(issue.severity),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+              StatusPill(
+                label: severityLabel(issue.severity),
+                color: sevColor,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -186,6 +206,7 @@ Widget previewIssueItem(ThemeData theme, TestSessionIssue issue) {
             fmtDateTime(issue.createdAt),
             style: TextStyle(
               fontSize: 11,
+              fontFamily: AppFontFamily.mono,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
@@ -196,10 +217,15 @@ Widget previewIssueItem(ThemeData theme, TestSessionIssue issue) {
 }
 
 Widget previewNoteItem(ThemeData theme, TestSessionNote note) {
+  final semantic = _semanticFromTheme(theme);
   return Card(
     elevation: 0,
     margin: const EdgeInsets.only(bottom: 6),
-    color: theme.colorScheme.surfaceContainerLow,
+    color: semantic.surfaceElevated,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      side: BorderSide(color: semantic.borderSubtle),
+    ),
     child: Padding(
       padding: const EdgeInsets.all(10),
       child: Column(
@@ -209,6 +235,7 @@ Widget previewNoteItem(ThemeData theme, TestSessionNote note) {
             fmtDateTime(note.createdAt),
             style: TextStyle(
               fontSize: 11,
+              fontFamily: AppFontFamily.mono,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
@@ -226,12 +253,17 @@ Widget previewArtifactItem(
   String? sessionId,
   void Function(String absolutePath)? onTap,
 }) {
+  final semantic = _semanticFromTheme(theme);
   return Card(
     elevation: 0,
     margin: const EdgeInsets.only(bottom: 6),
-    color: theme.colorScheme.surfaceContainerLow,
+    color: semantic.surfaceElevated,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      side: BorderSide(color: semantic.borderSubtle),
+    ),
     child: InkWell(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadius.md),
       onTap: () async {
         final relativePath = a.path;
         if (relativePath.isEmpty) return;
@@ -240,7 +272,8 @@ Widget previewArtifactItem(
           String absolutePath;
           if (sessionId != null && p.isRelative(relativePath)) {
             final appSupport = await getApplicationSupportDirectory();
-            absolutePath = p.join(appSupport.path, '.session_artifacts', relativePath);
+            absolutePath =
+                p.join(appSupport.path, '.session_artifacts', relativePath);
           } else {
             absolutePath = relativePath;
           }
@@ -265,16 +298,23 @@ Widget previewArtifactItem(
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(a.name, style: const TextStyle(fontSize: 12)),
+              child: Text(
+                a.name,
+                style: TextStyle(fontSize: 12, fontFamily: AppFontFamily.mono),
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-            if (a.size > 0)
+            if (a.size > 0) ...[
+              const SizedBox(width: 8),
               Text(
                 fmtBytes(a.size),
                 style: TextStyle(
                   fontSize: 11,
+                  fontFamily: AppFontFamily.mono,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
+            ],
           ],
         ),
       ),
@@ -289,12 +329,17 @@ IconData artifactIcon(TestSessionArtifactKind k) => switch (k) {
       TestSessionArtifactKind.report => Icons.description,
     };
 
-Color severityColor(TestSessionIssueSeverity s) => switch (s) {
-      TestSessionIssueSeverity.blocker => Colors.red,
-      TestSessionIssueSeverity.major => Colors.deepOrange,
-      TestSessionIssueSeverity.normal => Colors.orange,
-      TestSessionIssueSeverity.minor => Colors.blueGrey,
-    };
+Color severityColor(TestSessionIssueSeverity s, {ThemeData? theme}) {
+  final semantic =
+      theme != null ? _semanticFromTheme(theme) : AppSemanticColors.dark;
+  return switch (s) {
+    TestSessionIssueSeverity.blocker => semantic.danger,
+    TestSessionIssueSeverity.major => semantic.warning,
+    TestSessionIssueSeverity.normal => semantic.info,
+    TestSessionIssueSeverity.minor =>
+      theme?.colorScheme.onSurfaceVariant ?? const Color(0xFF8B949E),
+  };
+}
 
 String severityLabel(TestSessionIssueSeverity s) => switch (s) {
       TestSessionIssueSeverity.blocker => tr('issueSeverityBlocker'),

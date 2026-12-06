@@ -62,7 +62,7 @@ void main() {
                 value: testConfigProvider),
             Provider<DeviceSerialScope>.value(value: DeviceSerialScope(serial)),
           ],
-          child: const MaterialApp(home: TestSessionHubScreen()),
+          child: const MaterialApp(home: Scaffold(body: TestSessionHubScreen())),
         ),
       );
       await tester.pump();
@@ -74,5 +74,9 @@ void main() {
     await pumpHub('device-b');
     expect(find.text('A history session'), findsNothing);
     expect(find.text('No history sessions'), findsOneWidget);
+
+    // Unmount StreamBuilders and flush Drift's zero-duration markAsClosed timers.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(Duration.zero);
   });
 }

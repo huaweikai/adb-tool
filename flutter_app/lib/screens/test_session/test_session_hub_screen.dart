@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../db/database.dart';
+import '../../design/design_tokens.dart';
 import '../../i18n.dart';
 import '../../models/device.dart';
 import '../../models/test_config.dart';
@@ -21,6 +22,8 @@ import '../../providers/test_config_provider.dart';
 import '../../providers/test_session_provider.dart';
 import '../../utils/test_flow_text.dart';
 import '../../utils/time_formatters.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/page_header_bar.dart';
 import '../../widgets/safe_dialog.dart';
 import 'test_session_active_screen.dart';
 import 'session_preview_widgets.dart';
@@ -34,10 +37,15 @@ class TestSessionHubScreen extends StatefulWidget {
 
 class _TestSessionHubScreenState extends State<TestSessionHubScreen> {
   String? _lastSerial;
+  Stream<TestSessionRow?>? _activeSessionStream;
+  Stream<List<TestSessionRow>>? _historyStream;
 
   /// When non-null, the right panel shows a read-only preview of this session
   /// instead of the start card or active session.
   String? _previewSessionId;
+
+  /// Resizable left history pane width.
+  double _historyWidth = 280.0;
 
   void _openPreview(String sessionId) {
     setState(() => _previewSessionId = sessionId);
@@ -58,11 +66,15 @@ class _TestSessionHubScreenState extends State<TestSessionHubScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final s = context.watch<DeviceSerialScope>().serial;
+    final db = context.watch<AppDatabase>();
     if (_lastSerial != s) {
       _lastSerial = s;
       _previewSessionId = null;
+      _activeSessionStream =
+          s != null ? db.testSessionsDao.watchActiveSessionForDevice(s) : null;
+      _historyStream =
+          s != null ? db.testSessionsDao.watchSessionsForDevice(s) : null;
       if (s != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
@@ -74,53 +86,71 @@ class _TestSessionHubScreenState extends State<TestSessionHubScreen> {
       }
     }
 
+    final semantic = AppSemanticColors.of(context);
     if (s == null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.usb_off,
-                size: 56,
-                color: theme.colorScheme.onSurfaceVariant.withAlpha(80)),
-            const SizedBox(height: 16),
-            Text(tr('selectDevice'), style: theme.textTheme.titleMedium),
-          ],
-        ),
+      return EmptyState(
+        icon: Icons.usb_off,
+        title: tr('selectDevice'),
       );
     }
 
-    final db = context.watch<AppDatabase>();
+    _activeSessionStream ??= db.testSessionsDao.watchActiveSessionForDevice(s);
+    _historyStream ??= db.testSessionsDao.watchSessionsForDevice(s);
 
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
-      body: StreamBuilder<TestSessionRow?>(
-        key: ValueKey('active-session:$s'),
-        stream: db.testSessionsDao.watchActiveSessionForDevice(s),
-        builder: (context, snap) {
-          final active = snap.data;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxHistory = (constraints.maxWidth - 360).clamp(220.0, 460.0);
+        final historyWidth = _historyWidth.clamp(220.0, maxHistory);
+        return StreamBuilder<TestSessionRow?>(
+          key: ValueKey('active-session:$s'),
+          stream: _activeSessionStream,
+          builder: (context, snap) {
+            final active = snap.data;
 
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // ── Left: history list (flex 2) ─────────────────────
-              Expanded(
-                flex: 2,
-                child: _HistoryPanel(
-                  key: ValueKey('history:$s'),
-                  serial: s,
-                  onItemTap: _openPreview,
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // ── Left: history list (resizable) ──────────────────
+                SizedBox(
+                  width: historyWidth,
+                  child: _HistoryPanel(
+                    key: ValueKey('history:$s'),
+                    serial: s,
+                    stream: _historyStream!,
+                    selectedSessionId: _previewSessionId,
+                    onItemTap: _openPreview,
+                  ),
                 ),
-              ),
-              VerticalDivider(width: 1, color: theme.dividerColor),
-              // ── Right: preview / active session / start card (flex 5) ──
-              Expanded(
-                flex: 5,
-                child: _buildRightPanel(s, db, active),
-              ),
-            ],
-          );
-        },
-      ),
+                MouseRegion(
+                  cursor: SystemMouseCursors.resizeColumn,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragUpdate: (d) {
+                      setState(() {
+                        _historyWidth = (_historyWidth + d.delta.dx)
+                            .clamp(220.0, maxHistory);
+                      });
+                    },
+                    child: Container(
+                      width: 6,
+                      alignment: Alignment.center,
+                      color: Colors.transparent,
+                      child: Container(
+                        width: 1,
+                        color: semantic.borderSubtle,
+                      ),
+                    ),
+                  ),
+                ),
+                // ── Right: preview / active session / start card ───
+                Expanded(
+                  child: _buildRightPanel(s, db, active),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
@@ -143,6 +173,7 @@ class _TestSessionHubScreenState extends State<TestSessionHubScreen> {
     // 3. Start card (no active session)
     return _StartCard(
       serial: s,
+      active: active,
       onNewSession: _openNewSession,
     );
   }
@@ -152,89 +183,78 @@ class _TestSessionHubScreenState extends State<TestSessionHubScreen> {
 
 class _StartCard extends StatelessWidget {
   final String serial;
+  final TestSessionRow? active;
   final VoidCallback onNewSession;
 
-  const _StartCard({required this.serial, required this.onNewSession});
+  const _StartCard({
+    required this.serial,
+    required this.active,
+    required this.onNewSession,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final db = context.watch<AppDatabase>();
     final sessionProvider = context.watch<TestSessionProvider>();
+    final active = this.active;
 
-    return StreamBuilder<TestSessionRow?>(
-      key: ValueKey('start-card-active:$serial'),
-      stream: db.testSessionsDao.watchActiveSessionForDevice(serial),
-      builder: (context, snap) {
-        final active = snap.data;
-
-        return Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Icon(Icons.assignment_outlined,
-                  size: 40, color: theme.colorScheme.primary),
-              const SizedBox(height: 16),
-              Text(
-                active != null ? tr('continueSession') : tr('newSession'),
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w600),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              if (active != null) ...[
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.green.withAlpha(30),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${tr('sessionRunning')} · ${active.name}',
-                    style:
-                        TextStyle(fontSize: 12, color: Colors.green.shade300),
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ] else ...[
-                Text(
-                  tr('noSessionHint'),
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  textAlign: TextAlign.center,
-                ),
-              ],
-              const SizedBox(height: 24),
-              FilledButton.icon(
-                onPressed: active != null
-                    ? () => sessionProvider.loadHistoricalSession(active.id)
-                    : onNewSession,
-                icon: Icon(active != null ? Icons.play_arrow : Icons.add),
-                label: Text(
-                    active != null ? tr('continueSession') : tr('newSession')),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
-              if (active != null) ...[
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () => _finishSession(context, sessionProvider),
-                  icon: const Icon(Icons.stop_circle_outlined, size: 16),
-                  label: Text(tr('finishSession')),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                ),
-              ],
-            ],
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Icon(Icons.assignment_outlined,
+              size: 40, color: theme.colorScheme.primary),
+          const SizedBox(height: 16),
+          Text(
+            active != null ? tr('continueSession') : tr('newSession'),
+            style: theme.textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w600),
+            textAlign: TextAlign.center,
           ),
-        );
-      },
+          const SizedBox(height: 12),
+          if (active != null) ...[
+            Center(
+              child: StatusPill(
+                label: '${tr('sessionRunning')} · ${active.name}',
+                color: AppSemanticColors.of(context).success,
+                showDot: true,
+              ),
+            ),
+          ] else ...[
+            Text(
+              tr('noSessionHint'),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const SizedBox(height: 24),
+          FilledButton.icon(
+            onPressed: active != null
+                ? () => sessionProvider.loadHistoricalSession(active.id)
+                : onNewSession,
+            icon: Icon(active != null ? Icons.play_arrow : Icons.add),
+            label: Text(
+                active != null ? tr('continueSession') : tr('newSession')),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+          if (active != null) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () => _finishSession(context, sessionProvider),
+              icon: const Icon(Icons.stop_circle_outlined, size: 16),
+              label: Text(tr('finishSession')),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -264,19 +284,26 @@ class _StartCard extends StatelessWidget {
 
 class _HistoryPanel extends StatelessWidget {
   final String serial;
+  final Stream<List<TestSessionRow>> stream;
+  final String? selectedSessionId;
   final void Function(String sessionId) onItemTap;
 
-  const _HistoryPanel(
-      {super.key, required this.serial, required this.onItemTap});
+  const _HistoryPanel({
+    super.key,
+    required this.serial,
+    required this.stream,
+    this.selectedSessionId,
+    required this.onItemTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final db = context.read<AppDatabase>();
+    final semantic = AppSemanticColors.of(context);
 
     return StreamBuilder<List<TestSessionRow>>(
       key: ValueKey('history-stream:$serial'),
-      stream: db.testSessionsDao.watchSessionsForDevice(serial),
+      stream: stream,
       builder: (context, snap) {
         // Exclude running sessions from the history list (they're shown in the right panel)
         final sessions = (snap.data ?? [])
@@ -286,30 +313,26 @@ class _HistoryPanel extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerLow,
-                border: Border(bottom: BorderSide(color: theme.dividerColor)),
-              ),
-              child: Row(
+            PageHeaderBar(
+              title: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.history,
                       color: theme.colorScheme.primary, size: 18),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.sm),
                   Text(
                     tr('sessionHistory'),
                     style: theme.textTheme.titleSmall
                         ?.copyWith(fontWeight: FontWeight.w600),
                   ),
-                  const Spacer(),
-                  Text(
-                    '${sessions.length}',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(width: AppSpacing.sm),
+                  StatusPill(
+                    label: '${sessions.length}',
+                    color: semantic.info,
                   ),
                 ],
               ),
+              children: const [],
             ),
             Expanded(
               child: sessions.isEmpty
@@ -326,6 +349,7 @@ class _HistoryPanel extends StatelessWidget {
                       separatorBuilder: (_, __) => const SizedBox(height: 6),
                       itemBuilder: (context, i) => _HistoryItem(
                         session: sessions[i],
+                        selected: sessions[i].id == selectedSessionId,
                         onTap: () => onItemTap(sessions[i].id),
                         onDelete: () => _deleteSession(context, sessions[i]),
                         onExport: (type) =>
@@ -410,12 +434,14 @@ class _HistoryPanel extends StatelessWidget {
 
 class _HistoryItem extends StatelessWidget {
   final TestSessionRow session;
+  final bool selected;
   final VoidCallback onTap;
   final VoidCallback onDelete;
   final void Function(String) onExport;
 
   const _HistoryItem({
     required this.session,
+    this.selected = false,
     required this.onTap,
     required this.onDelete,
     required this.onExport,
@@ -424,13 +450,25 @@ class _HistoryItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final elapsed = session.endedAt?.difference(session.startedAt);
 
     return Card(
       elevation: 0,
-      color: theme.colorScheme.surfaceContainerLow,
+      margin: EdgeInsets.zero,
+      color: selected
+          ? theme.colorScheme.primary.withValues(alpha: 0.08)
+          : semantic.surfaceElevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        side: BorderSide(
+          color: selected
+              ? theme.colorScheme.primary.withValues(alpha: 0.5)
+              : semantic.borderSubtle,
+        ),
+      ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         onTap: onTap,
         onLongPress: onDelete,
         child: Padding(
@@ -442,8 +480,8 @@ class _HistoryItem extends StatelessWidget {
                 height: 7,
                 decoration: BoxDecoration(
                   color: session.status == TestSessionStatus.finished
-                      ? Colors.green
-                      : Colors.grey,
+                      ? semantic.success
+                      : theme.colorScheme.onSurfaceVariant,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -630,6 +668,7 @@ class _SessionPreviewPanelState extends State<_SessionPreviewPanel> {
     }
 
     final s = _session!;
+    final semantic = AppSemanticColors.of(context);
     final elapsed = s.endedAt != null
         ? s.endedAt!.difference(s.startedAt)
         : DateTime.now().difference(s.startedAt);
@@ -637,60 +676,62 @@ class _SessionPreviewPanelState extends State<_SessionPreviewPanel> {
     return Column(
       children: [
         // ── Toolbar ──────────────────────────────────────
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLow,
-            border: Border(bottom: BorderSide(color: theme.dividerColor)),
-          ),
-          child: Row(
+        PageHeaderBar(
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
                 icon: const Icon(Icons.arrow_back, size: 18),
                 onPressed: widget.onClose,
                 tooltip: tr('back'),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints(minWidth: 28, minHeight: 28),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 6),
               Icon(
                 s.status == TestSessionStatus.finished
                     ? Icons.check_circle
                     : Icons.pending,
                 size: 16,
                 color: s.status == TestSessionStatus.finished
-                    ? Colors.green
-                    : Colors.orange,
+                    ? semantic.success
+                    : semantic.warning,
               ),
               const SizedBox(width: 8),
-              Expanded(
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
                 child: Text(
                   s.name,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600, fontSize: 14),
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
                   overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                _fmtDuration(elapsed),
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(width: 12),
-              OutlinedButton.icon(
-                onPressed: () {
-                  context
-                      .read<TestSessionProvider>()
-                      .loadHistoricalSession(s.id);
-                  widget.onClose();
-                },
-                icon: const Icon(Icons.open_in_new, size: 14),
-                label: Text(tr('reopenSession')),
-                style: OutlinedButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 ),
               ),
             ],
           ),
+          children: [
+            StatusPill(
+              label: formatElapsedDuration(elapsed),
+              color: theme.colorScheme.onSurfaceVariant,
+              icon: Icons.timer_outlined,
+            ),
+            OutlinedButton.icon(
+              onPressed: () {
+                context
+                    .read<TestSessionProvider>()
+                    .loadHistoricalSession(s.id);
+                widget.onClose();
+              },
+              icon: const Icon(Icons.open_in_new, size: 14),
+              label: Text(tr('reopenSession')),
+              style: OutlinedButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              ),
+            ),
+          ],
         ),
         // ── Content ───────────────────────────────────────
         Expanded(
@@ -701,56 +742,65 @@ class _SessionPreviewPanelState extends State<_SessionPreviewPanel> {
             // artifacts) to measure the column height; ListView only
             // builds / lays out the visible window.
             final items = <Widget>[
-              _infoCard(theme, [
-                _kv(tr('sessionName'), s.name),
-                _kv(tr('sessionType'), s.type),
-                _kv(
+              previewInfoCard(theme, [
+                previewKv(context, tr('sessionName'), s.name),
+                previewKv(context, tr('sessionType'), s.type),
+                previewKv(
+                    context,
                     tr('device'),
                     s.deviceModel.isEmpty
                         ? s.deviceSerial
-                        : '${s.deviceModel} (${s.deviceSerial})'),
-                if (s.packageName.isNotEmpty) _kv(tr('package'), s.packageName),
-                _kv(tr('startedAt'), fmtDateTime(s.startedAt)),
+                        : '${s.deviceModel} (${s.deviceSerial})',
+                    mono: s.deviceModel.isEmpty),
+                if (s.packageName.isNotEmpty)
+                  previewKv(context, tr('package'), s.packageName, mono: true),
+                previewKv(context, tr('startedAt'), fmtDateTime(s.startedAt),
+                    mono: true),
                 if (s.endedAt != null)
-                  _kv(tr('endedAt'), fmtDateTime(s.endedAt!)),
-                _kv(tr('duration'), _fmtDuration(elapsed)),
-                if (s.note.isNotEmpty) _kv(tr('sessionNote'), s.note),
+                  previewKv(context, tr('endedAt'), fmtDateTime(s.endedAt!),
+                      mono: true),
+                previewKv(
+                    context, tr('duration'), formatElapsedDuration(elapsed),
+                    mono: true),
+                if (s.note.isNotEmpty)
+                  previewKv(context, tr('sessionNote'), s.note),
               ]),
               const SizedBox(height: 20),
 
               // Test plan
-              _sectionTitle(theme, tr('sessionTestPlan')),
+              previewSectionTitle(theme, tr('sessionTestPlan')),
               if (s.testPlan.isEmpty)
                 Text(tr('noTestPlan'),
                     style: TextStyle(color: theme.colorScheme.onSurfaceVariant))
               else
-                ...s.testPlan.map((item) => _planItem(theme, item)),
+                ...s.testPlan.map((item) => previewPlanItem(theme, item)),
 
               const SizedBox(height: 16),
 
               // Issues
-              _sectionTitle(
+              previewSectionTitle(
                   theme, '${tr('sessionIssues')} (${s.issues.length})'),
               if (s.issues.isEmpty)
                 Text(tr('noIssues'),
                     style: TextStyle(color: theme.colorScheme.onSurfaceVariant))
               else
-                ...s.issues.map((issue) => _issueItem(theme, issue)),
+                ...s.issues.map((issue) => previewIssueItem(theme, issue)),
 
               const SizedBox(height: 16),
 
               // Notes
-              _sectionTitle(theme, '${tr('sessionNotes')} (${s.notes.length})'),
+              previewSectionTitle(
+                  theme, '${tr('sessionNotes')} (${s.notes.length})'),
               if (s.notes.isEmpty)
                 Text(tr('noNotes'),
                     style: TextStyle(color: theme.colorScheme.onSurfaceVariant))
               else
-                ...s.notes.map((note) => _noteItem(theme, note)),
+                ...s.notes.map((note) => previewNoteItem(theme, note)),
 
               const SizedBox(height: 16),
 
               // Artifacts
-              _sectionTitle(
+              previewSectionTitle(
                   theme, '${tr('sessionArtifacts')} (${s.artifacts.length})'),
               if (s.artifacts.isEmpty)
                 Text(tr('noArtifacts'),
@@ -768,181 +818,6 @@ class _SessionPreviewPanelState extends State<_SessionPreviewPanel> {
         ),
       ],
     );
-  }
-
-  Widget _sectionTitle(ThemeData theme, String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Text(title,
-          style: theme.textTheme.titleSmall
-              ?.copyWith(fontWeight: FontWeight.w600)),
-    );
-  }
-
-  Widget _infoCard(ThemeData theme, List<Widget> children) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.dividerColor),
-      ),
-      child: Column(children: children),
-    );
-  }
-
-  Widget _kv(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 90,
-              child: Text(label,
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ),
-            Expanded(child: Text(value, style: const TextStyle(fontSize: 12))),
-          ],
-        ),
-      );
-
-  Widget _planItem(ThemeData theme, TestSessionPlanItem item) => Card(
-        elevation: 0,
-        margin: const EdgeInsets.only(bottom: 6),
-        color: theme.colorScheme.surfaceContainerLow,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _planStatusIcon(item.status),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (item.flowName.isNotEmpty)
-                      Text(item.flowName,
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: theme.colorScheme.onSurfaceVariant)),
-                    Text(item.step,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w500, fontSize: 13)),
-                    if (item.message.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(item.message,
-                            style: TextStyle(
-                                fontSize: 12, color: theme.colorScheme.error)),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  Widget _planStatusIcon(TestSessionPlanStatus status) {
-    return Icon(
-      switch (status) {
-        TestSessionPlanStatus.pending => Icons.radio_button_unchecked,
-        TestSessionPlanStatus.passed => Icons.check_circle,
-        TestSessionPlanStatus.failed => Icons.cancel,
-      },
-      size: 16,
-      color: switch (status) {
-        TestSessionPlanStatus.pending => Colors.grey,
-        TestSessionPlanStatus.passed => Colors.green,
-        TestSessionPlanStatus.failed => Colors.red,
-      },
-    );
-  }
-
-  Widget _issueItem(ThemeData theme, TestSessionIssue issue) => Card(
-        elevation: 0,
-        margin: const EdgeInsets.only(bottom: 6),
-        color: theme.colorScheme.surfaceContainerLow,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: _severityColor(issue.severity).withAlpha(35),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(_severityLabel(issue.severity),
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: _severityColor(issue.severity),
-                            fontWeight: FontWeight.w600)),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: Text(issue.title,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w600, fontSize: 13))),
-                ],
-              ),
-              if (issue.actual.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(issue.actual, style: const TextStyle(fontSize: 12)),
-              ],
-              const SizedBox(height: 4),
-              Text(fmtDateTime(issue.createdAt),
-                  style: TextStyle(
-                      fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
-      );
-
-  Widget _noteItem(ThemeData theme, TestSessionNote note) => Card(
-        elevation: 0,
-        margin: const EdgeInsets.only(bottom: 6),
-        color: theme.colorScheme.surfaceContainerLow,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(fmtDateTime(note.createdAt),
-                  style: TextStyle(
-                      fontSize: 11, color: theme.colorScheme.onSurfaceVariant)),
-              const SizedBox(height: 4),
-              Text(note.content),
-            ],
-          ),
-        ),
-      );
-
-  Color _severityColor(TestSessionIssueSeverity s) => switch (s) {
-        TestSessionIssueSeverity.blocker => Colors.red,
-        TestSessionIssueSeverity.major => Colors.deepOrange,
-        TestSessionIssueSeverity.normal => Colors.orange,
-        TestSessionIssueSeverity.minor => Colors.blueGrey,
-      };
-
-  String _severityLabel(TestSessionIssueSeverity s) => switch (s) {
-        TestSessionIssueSeverity.blocker => tr('issueSeverityBlocker'),
-        TestSessionIssueSeverity.major => tr('issueSeverityMajor'),
-        TestSessionIssueSeverity.normal => tr('issueSeverityNormal'),
-        TestSessionIssueSeverity.minor => tr('issueSeverityMinor'),
-      };
-
-  String _fmtDuration(Duration d) {
-    final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
-    if (h > 0) return '${h}h ${m}m ${s}s';
-    return '${m}m ${s}s';
   }
 }
 
