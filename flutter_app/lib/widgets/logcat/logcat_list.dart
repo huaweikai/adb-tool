@@ -1067,6 +1067,7 @@ class _LogcatListState extends State<LogcatList> {
           metrics: metrics,
           highlightQuery: highlightQuery,
           highlightRules: widget.highlightRules,
+          highlightVersion: widget.highlightVersion,
           selection: _selection,
           find: _find,
           onTap: () => _onRowTap(line),
@@ -1732,6 +1733,7 @@ class _LogRow extends StatefulWidget {
     required this.metrics,
     required this.highlightQuery,
     required this.highlightRules,
+    required this.highlightVersion,
     required this.selection,
     required this.find,
     required this.onTap,
@@ -1747,6 +1749,7 @@ class _LogRow extends StatefulWidget {
   final LogcatColumnMetrics metrics;
   final String highlightQuery;
   final List<HighlightRule> highlightRules;
+  final int highlightVersion;
   final LogSelectionController selection;
   final LogFindController find;
   final VoidCallback onTap;
@@ -1758,13 +1761,21 @@ class _LogRow extends StatefulWidget {
 }
 
 class _LogRowState extends State<_LogRow> {
-  bool _hovered = false;
+  // ValueNotifier instead of setState so hovering rows only repaints the outer
+  // background/checkbox decorator and NEVER rebuilds _buildLogEntryContent or
+  // re-runs HighlightRules.match.
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
   late Listenable _rowListenable;
+  Color? _matchedRuleColor;
 
   @override
   void initState() {
     super.initState();
-    _rowListenable = Listenable.merge([widget.selection, widget.find]);
+    _rowListenable =
+        Listenable.merge([widget.selection, widget.find, _hovered]);
+    _matchedRuleColor =
+        HighlightRules.match(widget.highlightRules, widget.line.entry, tr)
+            ?.color;
   }
 
   @override
@@ -1772,8 +1783,22 @@ class _LogRowState extends State<_LogRow> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selection != widget.selection ||
         oldWidget.find != widget.find) {
-      _rowListenable = Listenable.merge([widget.selection, widget.find]);
+      _rowListenable =
+          Listenable.merge([widget.selection, widget.find, _hovered]);
     }
+    if (oldWidget.line != widget.line ||
+        oldWidget.highlightVersion != widget.highlightVersion ||
+        oldWidget.highlightRules != widget.highlightRules) {
+      _matchedRuleColor =
+          HighlightRules.match(widget.highlightRules, widget.line.entry, tr)
+              ?.color;
+    }
+  }
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
   }
 
   Color? _adaptiveRuleColor(Color? raw, ThemeData theme) {
@@ -1796,8 +1821,7 @@ class _LogRowState extends State<_LogRow> {
       height: 1.5,
     );
     final entry = widget.line.entry;
-    final highlightRule = HighlightRules.match(widget.highlightRules, entry, tr);
-    final highlightColor = _adaptiveRuleColor(highlightRule?.color, theme);
+    final highlightColor = _adaptiveRuleColor(_matchedRuleColor, theme);
     final prio = entry.priority;
 
     Color? baseAccent;
@@ -1826,15 +1850,16 @@ class _LogRowState extends State<_LogRow> {
       widget.line.id,
       widget.rowBoxes,
       child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+        onEnter: (_) => _hovered.value = true,
+        onExit: (_) => _hovered.value = false,
         child: ListenableBuilder(
           listenable: _rowListenable,
           builder: (context, child) {
             final selected = widget.selection.isSelected(widget.line.id);
             final isActiveFind = widget.find.activeLineId == widget.line.id;
+            final hovered = _hovered.value;
             final anySelected = widget.selection.isNotEmpty;
-            final showCheckbox = selected || _hovered || anySelected;
+            final showCheckbox = selected || hovered || anySelected;
 
             final bg = selected
                 ? theme.colorScheme.primary
@@ -1842,7 +1867,7 @@ class _LogRowState extends State<_LogRow> {
                 : isActiveFind
                     ? semantic.warning
                         .withValues(alpha: isDark ? 0.28 : 0.20)
-                    : _hovered
+                    : hovered
                         ? theme.colorScheme.onSurface
                             .withValues(alpha: isDark ? 0.06 : 0.04)
                         : baseBg;

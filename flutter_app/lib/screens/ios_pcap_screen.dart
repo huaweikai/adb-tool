@@ -22,7 +22,19 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
   String? _serial;
   IosPcapStatus? _status;
   bool _busy = false;
+  bool _wasActive = true;
   Timer? _pollTimer;
+
+  bool _isScreenActive({bool listen = false}) {
+    try {
+      final scope = listen
+          ? context.watch<DeviceScreenActiveScope>()
+          : context.read<DeviceScreenActiveScope>();
+      return scope.active;
+    } catch (_) {
+      return true;
+    }
+  }
 
   final TextEditingController _processController = TextEditingController();
   String _selectedInterface = 'all';
@@ -32,15 +44,19 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
     super.didChangeDependencies();
     final serial = context.watch<DeviceSerialScope>().serial;
     final devices = context.watch<DeviceProvider>();
+    final active = _isScreenActive(listen: true);
     final target = devices.isDeviceConnected(serial) ? serial : null;
     if (target != _serial) {
       _serial = target;
       _status = null;
       _stopTimer();
-      if (target != null) {
+      if (target != null && active) {
         _fetchStatus(target);
       }
+    } else if (active && !_wasActive && target != null) {
+      _fetchStatus(target, background: true);
     }
+    _wasActive = active;
   }
 
   @override
@@ -53,6 +69,7 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
   void _startTimer() {
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isScreenActive()) return;
       final serial = _serial;
       if (serial != null) {
         _fetchStatus(serial, background: true);

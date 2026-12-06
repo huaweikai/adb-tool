@@ -64,21 +64,28 @@ class RecordingOverlay extends StatefulWidget {
 }
 
 class _RecordingOverlayState extends State<RecordingOverlay> {
-  // Tick every second so the elapsed label updates in the popup.
-  Timer? _tick;
+  // Cache Drift streams in state so rebuilds never cancel/recreate live SQLite
+  // query subscriptions. Elapsed time ticks live inside [_ElapsedTimerText],
+  // which only mounts when an active recording FAB is actually visible.
+  late Stream<List<SavedDevice>> _devicesStream;
+  late Stream<List<TestSessionRow>> _sessionsStream;
 
   @override
   void initState() {
     super.initState();
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
+    _devicesStream = widget.db.savedDevicesDao.watchAllSavedDevices();
+    _sessionsStream = widget.sessionProvider.watchAllActiveSessions();
   }
 
   @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
+  void didUpdateWidget(RecordingOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.db != widget.db) {
+      _devicesStream = widget.db.savedDevicesDao.watchAllSavedDevices();
+    }
+    if (oldWidget.sessionProvider != widget.sessionProvider) {
+      _sessionsStream = widget.sessionProvider.watchAllActiveSessions();
+    }
   }
 
   @override
@@ -87,13 +94,13 @@ class _RecordingOverlayState extends State<RecordingOverlay> {
       children: [
         // Stream 1: all saved devices (to find recording owners)
         StreamBuilder<List<SavedDevice>>(
-          stream: widget.db.savedDevicesDao.watchAllSavedDevices(),
+          stream: _devicesStream,
           builder: (context, devicesSnap) {
             if (!devicesSnap.hasData) return const SizedBox.shrink();
 
             // Stream 2: all active (running) sessions
             return StreamBuilder<List<TestSessionRow>>(
-              stream: widget.sessionProvider.watchAllActiveSessions(),
+              stream: _sessionsStream,
               builder: (context, sessionsSnap) {
                 final sessions = sessionsSnap.data ?? [];
                 // Map serial → session name for quick lookup
@@ -163,11 +170,12 @@ class _RecordingOverlayState extends State<RecordingOverlay> {
       label: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            r.elapsedLabel,
+          _ElapsedTimerText(
+            startedAtMs: r.startedAtMs,
             style: TextStyle(
               color: Colors.white,
               fontFamily: AppFontFamily.mono,
+              fontFamilyFallback: AppFontFamily.monoFallback,
               fontSize: 13,
             ),
           ),
@@ -175,7 +183,7 @@ class _RecordingOverlayState extends State<RecordingOverlay> {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 100),
             child: Text(
-              recordDesc!,
+              recordDesc ?? tr('testSession'),
               style: const TextStyle(color: Colors.white70, fontSize: 11),
               overflow: TextOverflow.ellipsis,
             ),
@@ -218,7 +226,7 @@ class _RecordingOverlayState extends State<RecordingOverlay> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      recordDesc!,
+                      recordDesc ?? tr('testSession'),
                       style: TextStyle(
                         fontSize: 11,
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -251,5 +259,52 @@ class _RecordingOverlayState extends State<RecordingOverlay> {
         ),
       ),
     );
+  }
+}
+
+/// Self-contained 1-second elapsed timer that only exists while an active
+/// recording FAB is mounted — zero timers or rebuilds when idle.
+class _ElapsedTimerText extends StatefulWidget {
+  final int startedAtMs;
+  final TextStyle style;
+
+  const _ElapsedTimerText({
+    required this.startedAtMs,
+    required this.style,
+  });
+
+  @override
+  State<_ElapsedTimerText> createState() => _ElapsedTimerTextState();
+}
+
+class _ElapsedTimerTextState extends State<_ElapsedTimerText> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _formatElapsed() {
+    final secs =
+        ((DateTime.now().millisecondsSinceEpoch - widget.startedAtMs) ~/ 1000)
+            .clamp(0, 359999);
+    final m = secs ~/ 60;
+    final s = secs % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(_formatElapsed(), style: widget.style);
   }
 }

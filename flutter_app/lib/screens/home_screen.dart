@@ -439,7 +439,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _persistState();
   }
 
-  static const int _maxCachedScreens = 20;
+  static const int _maxCachedScreens = 10;
 
   NavItem? _defaultPageFor(String serial) {
     final capabilities = context.read<DeviceProvider>().capabilitiesFor(serial);

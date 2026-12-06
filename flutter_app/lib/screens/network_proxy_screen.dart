@@ -48,9 +48,23 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   WebSocketChannel? _wsChannel;
   StreamSubscription? _wsSub;
   Timer? _pollTimer;
+  Timer? _wsFlushTimer;
+  bool _wsDirty = false;
+  bool _wasActive = true;
 
   int _inspectorTab = 0; // 0: Response, 1: Request, 2: Overview
   bool _prettyJson = true;
+
+  bool _isScreenActive({bool listen = false}) {
+    try {
+      final scope = listen
+          ? context.watch<DeviceScreenActiveScope>()
+          : context.read<DeviceScreenActiveScope>();
+      return scope.active;
+    } catch (_) {
+      return true;
+    }
+  }
 
   @override
   void initState() {
@@ -63,24 +77,46 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       _loadActiveCaInfo();
     });
 
-    // Poll status and sessions every 3 seconds as fallback
+    // Poll status and sessions every 3 seconds as fallback — skip completely
+    // while hidden inside HomeScreen's IndexedStack to avoid background HTTP
+    // traffic and full-screen rebuilds.
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted) {
-        _refreshStatus(silent: true);
-        if (_status?.running ?? false) {
-          if (_wsChannel == null) {
-            _connectWebSocket();
-            _loadSessions();
-          } else if ((_status?.sessionCount ?? 0) != _sessions.length) {
-            _loadSessions();
-          }
+      if (!mounted || !_isScreenActive()) return;
+      _refreshStatus(silent: true);
+      if (_status?.running ?? false) {
+        if (_wsChannel == null) {
+          _connectWebSocket();
+          _loadSessions();
+        } else if ((_status?.sessionCount ?? 0) != _sessions.length) {
+          _loadSessions();
         }
       }
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = _isScreenActive(listen: true);
+    if (active && !_wasActive) {
+      if (_wsDirty) {
+        _wsDirty = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _isScreenActive()) {
+          _refreshStatus(silent: true);
+        }
+      });
+    }
+    _wasActive = active;
+  }
+
+  @override
   void dispose() {
+    _wsFlushTimer?.cancel();
     _wsSub?.cancel();
     _wsChannel?.sink.close();
     _pollTimer?.cancel();
@@ -127,18 +163,31 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           try {
             final json = jsonDecode(data as String) as Map<String, dynamic>;
             final session = ProxySession.fromJson(json);
-            setState(() {
-              final idx = _sessions.indexWhere((s) => s.id == session.id);
-              if (idx >= 0) {
-                _sessions[idx] = session;
-              } else {
-                _sessions.insert(0, session);
-                if (_sessions.length > 500) {
-                  _sessions.removeLast();
-                }
+            final idx = _sessions.indexWhere((s) => s.id == session.id);
+            if (idx >= 0) {
+              _sessions[idx] = session;
+            } else {
+              _sessions.insert(0, session);
+              if (_sessions.length > 500) {
+                _sessions.removeLast();
               }
-              if (_selectedSession?.id == session.id) {
-                _selectedSession = session;
+            }
+            if (_selectedSession?.id == session.id) {
+              _selectedSession = session;
+            }
+            // If hidden in IndexedStack, keep sessions in memory without
+            // rebuilding the 2,300-line widget tree until the tab is visible.
+            if (!_isScreenActive()) {
+              _wsDirty = true;
+              return;
+            }
+            // Coalesce bursty HTTP traffic into at most ~8 UI repaints/sec.
+            _wsFlushTimer ??= Timer(const Duration(milliseconds: 120), () {
+              _wsFlushTimer = null;
+              if (mounted && _isScreenActive()) {
+                setState(() {});
+              } else {
+                _wsDirty = true;
               }
             });
           } catch (_) {}

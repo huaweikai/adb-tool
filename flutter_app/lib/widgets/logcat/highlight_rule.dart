@@ -14,6 +14,7 @@ import '../../models/device.dart';
 class HighlightRule {
   final String label;
   final String pattern;
+  final String _patternLower;
   final Color color;
   final bool builtin;
   bool enabled;
@@ -24,12 +25,16 @@ class HighlightRule {
     required this.color,
     required this.builtin,
     required this.enabled,
-  });
+  }) : _patternLower = pattern.trim().toLowerCase();
 
   bool matches(LogEntry entry) {
+    if (_patternLower.isEmpty) return false;
     final target = entry.raw.isEmpty ? entry.message : entry.raw;
-    return target.toLowerCase().contains(pattern.toLowerCase());
+    return target.toLowerCase().contains(_patternLower);
   }
+
+  bool _matchesLower(String lowerTarget) =>
+      _patternLower.isNotEmpty && lowerTarget.contains(_patternLower);
 }
 
 /// Factory + lookup helpers for highlight rules. Kept separate from the model
@@ -110,36 +115,53 @@ class HighlightRules {
   static const List<String> crashPriorities = ['E', 'F'];
 
   static bool isCrashEntry(LogEntry entry) {
+    if (entry.priority == 'E' || entry.priority == 'F') return true;
     final raw = entry.raw.isEmpty ? entry.message : entry.raw;
-    final lower = raw.toLowerCase();
-    if (crashKeywords.any(lower.contains)) return true;
-    final message = entry.message.toLowerCase();
-    if (crashStackPrefixes.any(message.startsWith)) return true;
-    return crashPriorities.contains(entry.priority);
+    return _isCrashLower(raw.toLowerCase(), entry);
+  }
+
+  static bool _isCrashLower(String lowerRaw, LogEntry entry) {
+    if (entry.priority == 'E' || entry.priority == 'F') return true;
+    for (final kw in crashKeywords) {
+      if (lowerRaw.contains(kw)) return true;
+    }
+    if (entry.message.isNotEmpty) {
+      final msgLower = entry.message.toLowerCase();
+      for (final prefix in crashStackPrefixes) {
+        if (msgLower.startsWith(prefix)) return true;
+      }
+    }
+    return false;
   }
 
   static bool isNetworkEntry(LogEntry entry) {
     final raw = entry.raw.isEmpty ? entry.message : entry.raw;
-    final lower = raw.toLowerCase();
-    return networkKeywords.any(lower.contains);
+    return _isNetworkLower(raw.toLowerCase());
+  }
+
+  static bool _isNetworkLower(String lowerRaw) {
+    for (final kw in networkKeywords) {
+      if (lowerRaw.contains(kw)) return true;
+    }
+    return false;
   }
 
   /// Find the first matching user-defined rule for [entry], or fall back to
   /// a synthetic rule describing the built-in crash / network heuristics.
-  /// Returns null if nothing matches.
+  /// Computes `toLowerCase()` at most once per entry for minimal GC pressure.
   static HighlightRule? match(
     List<HighlightRule> rules,
     LogEntry entry,
     String Function(String key) tr,
   ) {
+    final raw = entry.raw.isEmpty ? entry.message : entry.raw;
+    final lowerRaw = raw.toLowerCase();
     for (final rule in rules) {
-      if (rule.enabled &&
-          rule.pattern.trim().isNotEmpty &&
-          rule.matches(entry)) {
+      if (rule.enabled && rule._matchesLower(lowerRaw)) {
         return rule;
       }
     }
-    if (isCrashEntry(entry)) {
+    if (_isCrashLower(lowerRaw, entry)) {
       return HighlightRule(
         label: tr('logRuleCrash'),
         pattern: 'crash',
@@ -148,7 +170,7 @@ class HighlightRules {
         enabled: true,
       );
     }
-    if (isNetworkEntry(entry)) {
+    if (_isNetworkLower(lowerRaw)) {
       return HighlightRule(
         label: tr('logRuleNetwork'),
         pattern: 'network',

@@ -42,6 +42,13 @@ class _AndroidCrashLogsScreenState extends State<AndroidCrashLogsScreen> {
   String _searchQuery = '';
   _CrashDetailTab _detailTab = _CrashDetailTab.fullLog;
 
+  // Memoize syntax-highlighted TextSpan so unrelated rebuilds don't re-split
+  // and re-match hundreds of log lines on the UI thread.
+  String? _cachedSpanText;
+  String? _cachedSpanPackage;
+  Brightness? _cachedSpanBrightness;
+  TextSpan? _cachedLogSpan;
+
   @override
   void initState() {
     super.initState();
@@ -987,6 +994,12 @@ class _AndroidCrashLogsScreenState extends State<AndroidCrashLogsScreen> {
     ThemeData theme,
     AppSemanticColors semantic,
   ) {
+    if (_cachedLogSpan != null &&
+        _cachedSpanText == text &&
+        _cachedSpanPackage == packageName &&
+        _cachedSpanBrightness == theme.brightness) {
+      return _cachedLogSpan!;
+    }
     final lines = text.split('\n');
     final spans = <TextSpan>[];
     final appFrameMarker = packageName.isNotEmpty ? 'at $packageName.' : '';
@@ -1048,7 +1061,12 @@ class _AndroidCrashLogsScreenState extends State<AndroidCrashLogsScreen> {
 
       spans.add(TextSpan(text: '$line$suffix', style: lineStyle));
     }
-    return TextSpan(children: spans);
+    final built = TextSpan(children: spans);
+    _cachedSpanText = text;
+    _cachedSpanPackage = packageName;
+    _cachedSpanBrightness = theme.brightness;
+    _cachedLogSpan = built;
+    return built;
   }
 
   static final _exceptionHighlightRe = RegExp(
