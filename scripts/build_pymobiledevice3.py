@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -21,6 +22,10 @@ import zipfile
 
 CLI_VERSION = "11.55.1"
 PYINSTALLER_VERSION = "6.22.3"
+# cryptography >= 49 dropped macOS x86_64/universal2 wheels; building from
+# source dynamically links Homebrew OpenSSL 3.2+, which lacks matching symbols
+# in Python.framework's bundled OpenSSL 3.0 libssl.3.dylib inside PyInstaller.
+MACOS_X86_64_CRYPTOGRAPHY_CONSTRAINT = "cryptography<49"
 SCRIPTS = Path(__file__).resolve().parent
 SOURCE_LICENSE = re.compile(
     r"\b(?:[al]?gpl(?:v\d+)?|mpl(?:v\d+)?|general public license|mozilla public license)\b",
@@ -127,19 +132,28 @@ def create_source_archive(python, destination, existing_archive=None):
         archive.write(SCRIPTS / "pymobiledevice3_cli.py", "build/pymobiledevice3_cli.py")
 
 
+def pip_install_args(python, *, platform_name=None, machine=None):
+    platform_name = sys.platform if platform_name is None else platform_name
+    machine = platform.machine() if machine is None else machine
+    args = [python, "-m", "pip", "install", "--disable-pip-version-check"]
+    requirements = [
+        f"pymobiledevice3=={CLI_VERSION}",
+        f"pyinstaller=={PYINSTALLER_VERSION}",
+    ]
+    if platform_name == "darwin":
+        args.extend(["--only-binary", "cryptography"])
+        if machine.lower() in ("x86_64", "amd64"):
+            requirements.append(MACOS_X86_64_CRYPTOGRAPHY_CONSTRAINT)
+    return [*args, *requirements]
+
+
 def build(output):
     with tempfile.TemporaryDirectory(prefix="adb-tool-ios-") as temp_dir:
         work = Path(temp_dir)
         venv.create(work / "venv", with_pip=True)
         windows = sys.platform == "win32"
         python = work / "venv" / ("Scripts/python.exe" if windows else "bin/python")
-        subprocess.run(
-            [
-                python, "-m", "pip", "install", "--disable-pip-version-check",
-                f"pymobiledevice3=={CLI_VERSION}", f"pyinstaller=={PYINSTALLER_VERSION}",
-            ],
-            check=True,
-        )
+        subprocess.run(pip_install_args(python), check=True)
         pyinstaller_args = [
             python, "-m", "PyInstaller", "--onefile", "--noupx",
             "--name", "pymobiledevice3",
