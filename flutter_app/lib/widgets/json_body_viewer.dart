@@ -425,12 +425,36 @@ class JsonBodyViewer extends StatefulWidget {
   final String? title;
   final String? sessionKey;
 
+  /// Optional callback invoked when the user clicks "Mock / Patch this field"
+  /// on a node in the JSON tree (e.g. from the Response inspector).
+  final ValueChanged<JsonTreeNode>? onMockField;
+
+  /// Optional callback invoked when clicking a leaf value or the edit button
+  /// in editable tree mode (e.g. inside the Mock rule editor).
+  final ValueChanged<JsonTreeNode>? onEditNode;
+
+  /// Optional callback invoked when deleting a node in editable tree mode.
+  final ValueChanged<JsonTreeNode>? onDeleteNode;
+
+  /// When true, renders only the Tree view toolbar (search + expand/collapse)
+  /// without Pretty/Raw mode toggles.
+  final bool treeOnly;
+
+  /// Keeps current collapse state when [rawBody] updates for the same
+  /// [sessionKey] (ideal for inline tree editing).
+  final bool preserveCollapseOnBodyChange;
+
   const JsonBodyViewer({
     super.key,
     required this.rawBody,
     this.contentType,
     this.title,
     this.sessionKey,
+    this.onMockField,
+    this.onEditNode,
+    this.onDeleteNode,
+    this.treeOnly = false,
+    this.preserveCollapseOnBodyChange = false,
   });
 
   @override
@@ -479,7 +503,9 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
     if (sessionChanged ||
         oldWidget.rawBody != widget.rawBody ||
         oldWidget.contentType != widget.contentType) {
-      _analyzeBody(resetCollapse: true);
+      _analyzeBody(
+        resetCollapse: sessionChanged || !widget.preserveCollapseOnBodyChange,
+      );
     }
   }
 
@@ -532,8 +558,15 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
               _collapsedPaths = Set<String>.from(tree.defaultCollapsedPaths);
               _manualSearchCollapsed.clear();
               _manualSearchExpanded.clear();
+            } else {
+              _collapsedPaths
+                  .removeWhere((p) => !tree.allCollapsiblePaths.contains(p));
+              _manualSearchCollapsed
+                  .removeWhere((p) => !tree.allCollapsiblePaths.contains(p));
+              _manualSearchExpanded
+                  .removeWhere((p) => !tree.allCollapsiblePaths.contains(p));
             }
-            _activeMode = _preferredJsonMode;
+            _activeMode = widget.treeOnly ? BodyViewMode.tree : _preferredJsonMode;
             return;
           }
         } catch (_) {}
@@ -797,7 +830,7 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
                 ),
               ),
             ),
-            if (_hasJson)
+            if (_hasJson && !widget.treeOnly)
               Container(
                 padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(
@@ -829,7 +862,7 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
                   ],
                 ),
               )
-            else if (_hasForm)
+            else if (_hasForm && !widget.treeOnly)
               Container(
                 padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(
@@ -1051,6 +1084,16 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
                     {'path': row.node.path},
                   ),
                 ),
+                onMockField: widget.onMockField != null
+                    ? () => widget.onMockField!(row.node)
+                    : null,
+                onEditNode: widget.onEditNode != null
+                    ? () => widget.onEditNode!(row.node)
+                    : null,
+                onDeleteNode: (widget.onDeleteNode != null &&
+                        row.node.path != r'$')
+                    ? () => widget.onDeleteNode!(row.node)
+                    : null,
               );
             },
           ),
@@ -1302,6 +1345,9 @@ class _JsonTreeRowWidget extends StatefulWidget {
   final VoidCallback onToggle;
   final VoidCallback onCopyValue;
   final VoidCallback onCopyPath;
+  final VoidCallback? onMockField;
+  final VoidCallback? onEditNode;
+  final VoidCallback? onDeleteNode;
 
   const _JsonTreeRowWidget({
     required this.row,
@@ -1310,6 +1356,9 @@ class _JsonTreeRowWidget extends StatefulWidget {
     required this.onToggle,
     required this.onCopyValue,
     required this.onCopyPath,
+    this.onMockField,
+    this.onEditNode,
+    this.onDeleteNode,
   });
 
   @override
@@ -1540,7 +1589,8 @@ class _JsonTreeRowWidgetState extends State<_JsonTreeRowWidget> {
                   : null,
             ),
 
-            // Main JSON text (clicking container row also toggles fold)
+            // Main JSON text (clicking container row toggles fold; clicking a
+            // leaf node in editable mode opens inline editor)
             Expanded(
               child: canToggle
                   ? GestureDetector(
@@ -1548,11 +1598,72 @@ class _JsonTreeRowWidgetState extends State<_JsonTreeRowWidget> {
                       onTap: widget.onToggle,
                       child: Text.rich(TextSpan(children: spans)),
                     )
-                  : Text.rich(TextSpan(children: spans)),
+                  : (!row.isClosingBrace && widget.onEditNode != null)
+                      ? MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            key: ValueKey('json_leaf_edit_${node.path}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onEditNode,
+                            child: Text.rich(TextSpan(children: spans)),
+                          ),
+                        )
+                      : Text.rich(TextSpan(children: spans)),
             ),
 
-            // Quick copy actions on hover (for non-closing rows)
+            // Quick actions on hover (for non-closing rows)
             if (!row.isClosingBrace && _hovered) ...[
+              if (widget.onEditNode != null)
+                Tooltip(
+                  message: tr('networkProxy.editField'),
+                  child: InkWell(
+                    key: ValueKey('json_edit_${node.path}'),
+                    borderRadius: BorderRadius.circular(3),
+                    onTap: widget.onEditNode,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Icon(
+                        Icons.edit,
+                        size: 13,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              if (widget.onDeleteNode != null)
+                Tooltip(
+                  message: tr('networkProxy.deleteField'),
+                  child: InkWell(
+                    key: ValueKey('json_delete_${node.path}'),
+                    borderRadius: BorderRadius.circular(3),
+                    onTap: widget.onDeleteNode,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Icon(
+                        Icons.delete_outline,
+                        size: 13,
+                        color: semantic.danger,
+                      ),
+                    ),
+                  ),
+                ),
+              if (widget.onMockField != null)
+                Tooltip(
+                  message: tr('networkProxy.mockField'),
+                  child: InkWell(
+                    key: ValueKey('json_mock_${node.path}'),
+                    borderRadius: BorderRadius.circular(3),
+                    onTap: widget.onMockField,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Icon(
+                        Icons.auto_fix_high,
+                        size: 13,
+                        color: Colors.purple.shade400,
+                      ),
+                    ),
+                  ),
+                ),
               Tooltip(
                 message: tr('networkProxy.copyValue'),
                 child: InkWell(

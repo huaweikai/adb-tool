@@ -18,13 +18,14 @@ type MockRule struct {
 	Method      string            `json:"method"`      // "GET", "POST", etc. (empty string means any)
 	URLPattern  string            `json:"urlPattern"`  // Substring or regex pattern
 	IsRegex     bool              `json:"isRegex"`     // True if urlPattern is regex
-	Action      string            `json:"action"`      // "mock" or "rewrite"
-	MockStatus  int               `json:"mockStatus"`  // HTTP status code (e.g. 200, 403, 500)
-	MockHeaders map[string]string `json:"mockHeaders"` // e.g. {"Content-Type": "application/json"}
-	MockBody    string            `json:"mockBody"`    // Custom response body content
-	FindText    string            `json:"findText"`    // For "rewrite": substring to find
-	ReplaceText string            `json:"replaceText"` // For "rewrite": replacement string
-	NewStatus   int               `json:"newStatus"`   // For "rewrite": optional new status code (0 to keep original)
+	Action      string            `json:"action"`                // "mock", "json_patch", or "rewrite"
+	MockStatus  int               `json:"mockStatus"`            // HTTP status code for "mock" (e.g. 200, 403, 500)
+	MockHeaders map[string]string `json:"mockHeaders"`           // e.g. {"Content-Type": "application/json"}
+	MockBody    string            `json:"mockBody"`              // Custom response body content
+	FindText    string            `json:"findText"`              // For "rewrite": substring to find
+	ReplaceText string            `json:"replaceText"`           // For "rewrite": replacement string
+	NewStatus   int               `json:"newStatus"`             // For "rewrite" / "json_patch": optional new status code (0 to keep original)
+	JSONPatches []JSONPatchOp     `json:"jsonPatches,omitempty"` // For "json_patch": list of field-level JSONPath modifications
 	CreatedAt   int64             `json:"createdAt"`
 	UpdatedAt   int64             `json:"updatedAt"`
 
@@ -98,6 +99,7 @@ func (s *RuleStore) Save(rule *MockRule) *MockRule {
 	}
 	rule.UpdatedAt = now
 
+	rule.compiledRegex = nil
 	if rule.IsRegex && rule.URLPattern != "" {
 		if re, err := regexp.Compile(rule.URLPattern); err == nil {
 			rule.compiledRegex = re
@@ -139,30 +141,75 @@ func (s *RuleStore) Delete(id string) bool {
 	return true
 }
 
+func (r *MockRule) matchesRequest(method, reqURL string) bool {
+	if !r.Enabled {
+		return false
+	}
+	pattern := strings.TrimSpace(r.URLPattern)
+	if pattern == "" {
+		return false
+	}
+	if r.Method != "" && strings.ToUpper(strings.TrimSpace(r.Method)) != method {
+		return false
+	}
+	if r.IsRegex {
+		return r.compiledRegex != nil && r.compiledRegex.MatchString(reqURL)
+	}
+	return strings.Contains(reqURL, pattern)
+}
+
+func actionInSet(action string, actions []string) bool {
+	if len(actions) == 0 {
+		return true
+	}
+	for _, a := range actions {
+		if action == a {
+			return true
+		}
+	}
+	return false
+}
+
 // Match finds the first enabled rule matching the given HTTP method and full URL.
 func (s *RuleStore) Match(method, reqURL string) *MockRule {
+	return s.MatchByActions(method, reqURL)
+}
+
+// MatchByActions finds the first enabled rule matching method, full URL, and
+// any of the specified actions (if actions is empty, matches all actions).
+func (s *RuleStore) MatchByActions(method, reqURL string, actions ...string) *MockRule {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	method = strings.ToUpper(strings.TrimSpace(method))
+	upperMethod := strings.ToUpper(strings.TrimSpace(method))
 	for _, rule := range s.rules {
-		if !rule.Enabled {
+		if !actionInSet(rule.Action, actions) {
 			continue
 		}
-		if rule.Method != "" && strings.ToUpper(rule.Method) != method {
-			continue
-		}
-		if rule.IsRegex {
-			if rule.compiledRegex != nil && rule.compiledRegex.MatchString(reqURL) {
-				return rule
-			}
-		} else {
-			if strings.Contains(reqURL, rule.URLPattern) {
-				return rule
-			}
+		if rule.matchesRequest(upperMethod, reqURL) {
+			return rule
 		}
 	}
 	return nil
+}
+
+// MatchAllByActions returns all enabled rules matching method, full URL, and
+// any of the specified actions in rule order.
+func (s *RuleStore) MatchAllByActions(method, reqURL string, actions ...string) []*MockRule {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	upperMethod := strings.ToUpper(strings.TrimSpace(method))
+	var matched []*MockRule
+	for _, rule := range s.rules {
+		if !actionInSet(rule.Action, actions) {
+			continue
+		}
+		if rule.matchesRequest(upperMethod, reqURL) {
+			matched = append(matched, rule)
+		}
+	}
+	return matched
 }
 
 func randomString(n int) string {

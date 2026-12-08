@@ -1,3 +1,53 @@
+class JsonPatchOp {
+  final String path;
+  final String op; // 'set' or 'delete'
+  final String value;
+  final String valueType; // 'auto', 'string', 'number', 'bool', 'null', 'json'
+
+  const JsonPatchOp({
+    required this.path,
+    this.op = 'set',
+    this.value = '',
+    this.valueType = 'auto',
+  });
+
+  factory JsonPatchOp.fromJson(Map<String, dynamic> json) {
+    return JsonPatchOp(
+      path: json['path']?.toString() ?? '',
+      op: (json['op']?.toString().isNotEmpty == true)
+          ? json['op'].toString()
+          : 'set',
+      value: json['value']?.toString() ?? '',
+      valueType: (json['valueType']?.toString().isNotEmpty == true)
+          ? json['valueType'].toString()
+          : 'auto',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'path': path,
+      'op': op,
+      if (op != 'delete') 'value': value,
+      if (op != 'delete') 'valueType': valueType,
+    };
+  }
+
+  JsonPatchOp copyWith({
+    String? path,
+    String? op,
+    String? value,
+    String? valueType,
+  }) {
+    return JsonPatchOp(
+      path: path ?? this.path,
+      op: op ?? this.op,
+      value: value ?? this.value,
+      valueType: valueType ?? this.valueType,
+    );
+  }
+}
+
 class MockRule {
   final String id;
   final String name;
@@ -5,13 +55,14 @@ class MockRule {
   final String method;
   final String urlPattern;
   final bool isRegex;
-  final String action; // 'mock' or 'rewrite'
+  final String action; // 'mock', 'json_patch', or 'rewrite'
   final int mockStatus;
   final Map<String, String> mockHeaders;
   final String mockBody;
   final String findText;
   final String replaceText;
   final int newStatus;
+  final List<JsonPatchOp> jsonPatches;
   final int createdAt;
   final int updatedAt;
 
@@ -29,6 +80,7 @@ class MockRule {
     this.findText = '',
     this.replaceText = '',
     this.newStatus = 0,
+    this.jsonPatches = const [],
     this.createdAt = 0,
     this.updatedAt = 0,
   });
@@ -39,6 +91,18 @@ class MockRule {
       (json['mockHeaders'] as Map).forEach((k, v) {
         headers[k.toString()] = v.toString();
       });
+    }
+
+    List<JsonPatchOp> patches = [];
+    if (json['jsonPatches'] is List) {
+      patches = (json['jsonPatches'] as List)
+          .whereType<Map>()
+          .map(
+            (e) => JsonPatchOp.fromJson(
+              e.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+          )
+          .toList();
     }
 
     return MockRule(
@@ -55,6 +119,7 @@ class MockRule {
       findText: json['findText'] as String? ?? '',
       replaceText: json['replaceText'] as String? ?? '',
       newStatus: (json['newStatus'] as num?)?.toInt() ?? 0,
+      jsonPatches: patches,
       createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
       updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
     );
@@ -75,6 +140,8 @@ class MockRule {
       'findText': findText,
       'replaceText': replaceText,
       'newStatus': newStatus,
+      if (jsonPatches.isNotEmpty)
+        'jsonPatches': jsonPatches.map((p) => p.toJson()).toList(),
     };
   }
 
@@ -92,6 +159,7 @@ class MockRule {
     String? findText,
     String? replaceText,
     int? newStatus,
+    List<JsonPatchOp>? jsonPatches,
   }) {
     return MockRule(
       id: id ?? this.id,
@@ -107,6 +175,7 @@ class MockRule {
       findText: findText ?? this.findText,
       replaceText: replaceText ?? this.replaceText,
       newStatus: newStatus ?? this.newStatus,
+      jsonPatches: jsonPatches ?? this.jsonPatches,
       createdAt: createdAt,
       updatedAt: updatedAt,
     );

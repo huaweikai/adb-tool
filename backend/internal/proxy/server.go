@@ -619,10 +619,14 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 	}
 
 	fullURL := f.Request.URL.String()
-	matchedRule := a.server.ruleStore.Match(f.Request.Method, fullURL)
-	if matchedRule != nil && matchedRule.Action == "mock" {
+	matchedRule := a.server.ruleStore.MatchByActions(f.Request.Method, fullURL, "mock")
+	if matchedRule != nil {
 		header := make(http.Header)
 		for k, v := range matchedRule.MockHeaders {
+			lowerKey := strings.ToLower(strings.TrimSpace(k))
+			if lowerKey == "content-encoding" || lowerKey == "transfer-encoding" || lowerKey == "content-length" {
+				continue
+			}
 			header.Set(k, v)
 		}
 		header.Set("X-Mocked-By", "ADB-Tool-Proxy")
@@ -632,8 +636,12 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 			header.Set("Content-Type", "application/json; charset=utf-8")
 		}
 
+		statusCode := matchedRule.MockStatus
+		if statusCode <= 0 {
+			statusCode = http.StatusOK
+		}
 		f.Response = &mitmproxy.Response{
-			StatusCode: matchedRule.MockStatus,
+			StatusCode: statusCode,
 			Header:     header,
 			Body:       bodyBytes,
 		}
@@ -644,37 +652,64 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 	}
 }
 
-// Response handles responses from upstream servers, matching Rewrite rules and recording sessions.
+// Response handles responses from upstream servers, matching Rewrite / JSON Patch rules and recording sessions.
 func (a *proxyAddon) Response(f *mitmproxy.Flow) {
-	if f.Response != nil && f.Response.Header.Get("X-Mocked-By") == "ADB-Tool-Proxy" {
+	if f == nil || f.Response == nil {
+		return
+	}
+	if f.Response.Header.Get("X-Mocked-By") == "ADB-Tool-Proxy" {
 		return
 	}
 
 	fullURL := f.Request.URL.String()
-	matchedRule := a.server.ruleStore.Match(f.Request.Method, fullURL)
+	matchedRules := a.server.ruleStore.MatchAllByActions(f.Request.Method, fullURL, "json_patch", "rewrite")
 	isMocked := false
-	matchedName := ""
+	var matchedNames []string
 
-	if matchedRule != nil && matchedRule.Action == "rewrite" {
-		// Automatically decodes gzip, brotli, deflate, or zstd before modification
+	if len(matchedRules) > 0 {
+		// Automatically decodes gzip, brotli, deflate, or zstd once before modification
 		f.Response.ReplaceToDecodedBody()
-		if len(matchedRule.FindText) > 0 {
-			f.Response.Body = bytes.ReplaceAll(
-				f.Response.Body,
-				[]byte(matchedRule.FindText),
-				[]byte(matchedRule.ReplaceText),
-			)
+		for _, rule := range matchedRules {
+			switch rule.Action {
+			case "json_patch":
+				ruleApplied := false
+				patched, changed, err := ApplyJSONPatches(f.Response.Body, rule.JSONPatches)
+				if err == nil && changed {
+					f.Response.Body = patched
+					ruleApplied = true
+				}
+				if rule.NewStatus > 0 {
+					f.Response.StatusCode = rule.NewStatus
+					ruleApplied = true
+				}
+				if ruleApplied {
+					isMocked = true
+					matchedNames = append(matchedNames, rule.Name)
+				}
+			case "rewrite":
+				if len(rule.FindText) > 0 {
+					f.Response.Body = bytes.ReplaceAll(
+						f.Response.Body,
+						[]byte(rule.FindText),
+						[]byte(rule.ReplaceText),
+					)
+				}
+				if rule.NewStatus > 0 {
+					f.Response.StatusCode = rule.NewStatus
+				} else if rule.MockStatus > 0 {
+					f.Response.StatusCode = rule.MockStatus
+				}
+				isMocked = true
+				matchedNames = append(matchedNames, rule.Name)
+			}
 		}
-		if matchedRule.MockStatus > 0 {
-			f.Response.StatusCode = matchedRule.MockStatus
+		if isMocked {
+			f.Response.Header.Set("X-Rewritten-By", "ADB-Tool-Proxy")
+			f.Response.Header.Set("Content-Length", strconv.Itoa(len(f.Response.Body)))
 		}
-		f.Response.Header.Set("X-Rewritten-By", "ADB-Tool-Proxy")
-		f.Response.Header.Set("Content-Length", strconv.Itoa(len(f.Response.Body)))
-		isMocked = true
-		matchedName = matchedRule.Name
 	}
 
-	sess := a.flowToSession(f, isMocked, matchedName)
+	sess := a.flowToSession(f, isMocked, strings.Join(matchedNames, ", "))
 	a.server.sessionBuf.Add(sess)
 }
 

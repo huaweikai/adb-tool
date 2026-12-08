@@ -16,6 +16,7 @@ import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../widgets/device_proxy_dialog.dart';
 import '../widgets/json_body_viewer.dart';
+import '../widgets/mock_rule_edit_dialog.dart';
 import '../widgets/page_header_bar.dart';
 
 class NetworkProxyScreen extends StatefulWidget {
@@ -900,17 +901,33 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       itemBuilder: (ctx, i) {
                         final rule = _rules[i];
                         final isMock = rule.action == 'mock';
+                        final isJsonPatch = rule.action == 'json_patch';
+                        final accentColor = isMock
+                            ? Colors.purple
+                            : (isJsonPatch ? Colors.teal : Colors.indigo);
+                        final badgeText = isMock
+                            ? 'MOCK (${rule.mockStatus})'
+                            : (isJsonPatch
+                                ? 'JSON PATCH (${rule.jsonPatches.length})'
+                                : 'REWRITE');
                         return ListTile(
                           leading: Icon(
-                            isMock ? Icons.reply_all : Icons.find_replace,
-                            color: isMock ? Colors.purple : Colors.indigo,
+                            isMock
+                                ? Icons.reply_all
+                                : (isJsonPatch
+                                    ? Icons.tune
+                                    : Icons.find_replace),
+                            color: accentColor,
                           ),
                           title: Row(
                             children: [
-                              Text(
-                                rule.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+                              Flexible(
+                                child: Text(
+                                  rule.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -920,21 +937,15 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: isMock
-                                      ? Colors.purple.withValues(alpha: 0.15)
-                                      : Colors.indigo.withValues(alpha: 0.15),
+                                  color: accentColor.withValues(alpha: 0.15),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
-                                  isMock
-                                      ? 'MOCK (${rule.mockStatus})'
-                                      : 'REWRITE',
+                                  badgeText,
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.bold,
-                                    color: isMock
-                                        ? Colors.purple
-                                        : Colors.indigo,
+                                    color: accentColor,
                                   ),
                                 ),
                               ),
@@ -1025,232 +1036,76 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     );
   }
 
-  Future<MockRule?> _showRuleEditDialog(MockRule? initial) async {
-    final isNew = initial == null;
-    final nameCtrl = TextEditingController(text: initial?.name ?? 'Mock Rule');
-    final patternCtrl = TextEditingController(text: initial?.urlPattern ?? '');
-    final methodCtrl = TextEditingController(text: initial?.method ?? '');
-    final statusCtrl = TextEditingController(
-      text: (initial?.mockStatus ?? 200).toString(),
+  Future<MockRule?> _showRuleEditDialog(
+    MockRule? initial, {
+    String? sampleResponseJson,
+  }) {
+    return showMockRuleEditDialog(
+      context,
+      initial: initial,
+      sampleResponseJson: sampleResponseJson,
+      onSave: (rule) => _api.saveMockRule(rule),
     );
-    final headersCtrl = TextEditingController(
-      text: initial?.mockHeaders.isNotEmpty == true
-          ? jsonEncode(initial!.mockHeaders)
-          : '{"Content-Type": "application/json"}',
+  }
+
+  Future<void> _quickMockField(
+    ProxySession session,
+    JsonTreeNode node,
+  ) async {
+    final res = await showQuickFieldMockDialog(
+      context,
+      session: session,
+      node: node,
+      existingRules: _rules,
     );
-    final bodyCtrl = TextEditingController(
-      text: initial?.mockBody ?? '{"code": 0, "message": "success"}',
-    );
-    final findCtrl = TextEditingController(text: initial?.findText ?? '');
-    final replaceCtrl = TextEditingController(text: initial?.replaceText ?? '');
+    if (res == null || !mounted) return;
 
-    String action = initial?.action ?? 'mock';
-    bool isRegex = initial?.isRegex ?? false;
-    bool enabled = initial?.enabled ?? true;
-
-    return showDialog<MockRule>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setEditState) {
-          return AlertDialog(
-            title: Text(
-              isNew ? tr('networkProxy.addRule') : tr('networkProxy.editRule'),
-            ),
-            content: SizedBox(
-              width: 580,
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: nameCtrl,
-                      decoration: InputDecoration(
-                        labelText: tr('networkProxy.ruleName'),
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: action,
-                            decoration: InputDecoration(
-                              labelText: tr('networkProxy.ruleAction'),
-                              isDense: true,
-                            ),
-                            items: [
-                              DropdownMenuItem(
-                                value: 'mock',
-                                child: Text(tr('networkProxy.actionMock')),
-                              ),
-                              DropdownMenuItem(
-                                value: 'rewrite',
-                                child: Text(tr('networkProxy.actionRewrite')),
-                              ),
-                            ],
-                            onChanged: (val) {
-                              if (val != null) setEditState(() => action = val);
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Row(
-                          children: [
-                            Text(tr('networkProxy.ruleEnable')),
-                            Switch(
-                              value: enabled,
-                              onChanged: (v) =>
-                                  setEditState(() => enabled = v),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        SizedBox(
-                          width: 110,
-                          child: TextField(
-                            controller: methodCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Method',
-                              hintText: 'GET/POST',
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: patternCtrl,
-                            decoration: InputDecoration(
-                              labelText: tr('networkProxy.ruleUrlPattern'),
-                              hintText: '/api/v1/user',
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            Checkbox(
-                              value: isRegex,
-                              onChanged: (v) =>
-                                  setEditState(() => isRegex = v ?? false),
-                            ),
-                            Text(tr('networkProxy.ruleIsRegex')),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    if (action == 'mock') ...[
-                      SizedBox(
-                        width: 140,
-                        child: TextField(
-                          controller: statusCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText: tr('networkProxy.ruleMockStatus'),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: headersCtrl,
-                        maxLines: 2,
-                        style: TextStyle(
-                          fontFamily: AppFontFamily.mono,
-                          fontSize: 12,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: tr('networkProxy.ruleMockHeaders'),
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: bodyCtrl,
-                        maxLines: 6,
-                        style: TextStyle(
-                          fontFamily: AppFontFamily.mono,
-                          fontSize: 12,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: tr('networkProxy.ruleMockBody'),
-                          alignLabelWithHint: true,
-                          isDense: true,
-                        ),
-                      ),
-                    ] else ...[
-                      TextField(
-                        controller: findCtrl,
-                        decoration: InputDecoration(
-                          labelText: tr('networkProxy.ruleFind'),
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: replaceCtrl,
-                        decoration: InputDecoration(
-                          labelText: tr('networkProxy.ruleReplace'),
-                          isDense: true,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(tr('networkProxy.cancel')),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  Map<String, String> parsedHeaders = {};
-                  try {
-                    final hMap = jsonDecode(headersCtrl.text.trim())
-                        as Map<String, dynamic>;
-                    parsedHeaders = hMap.map((k, v) => MapEntry(k, v.toString()));
-                  } catch (_) {}
-
-                  final rule = MockRule(
-                    id: initial?.id ??
-                        'rule_${DateTime.now().millisecondsSinceEpoch}',
-                    name: nameCtrl.text.trim(),
-                    enabled: enabled,
-                    urlPattern: patternCtrl.text.trim(),
-                    isRegex: isRegex,
-                    method: methodCtrl.text.trim().toUpperCase(),
-                    action: action,
-                    mockStatus: int.tryParse(statusCtrl.text.trim()) ?? 200,
-                    mockHeaders: parsedHeaders,
-                    mockBody: bodyCtrl.text,
-                    findText: findCtrl.text,
-                    replaceText: replaceCtrl.text,
-                  );
-
-                  await _api.saveMockRule(rule);
-                  if (ctx.mounted) Navigator.pop(ctx, rule);
-                },
-                child: Text(tr('networkProxy.save')),
-              ),
-            ],
+    if (res.openAdvancedEditor) {
+      final saved = await _showRuleEditDialog(
+        res.rule,
+        sampleResponseJson: session.responseBody,
+      );
+      if (saved != null) {
+        await _loadRules();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(tr('networkProxy.ruleSaved'))),
           );
-        },
-      ),
-    );
+        }
+      }
+      return;
+    }
+
+    try {
+      await _api.saveMockRule(res.rule);
+      await _loadRules();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              res.isUpdatingExisting
+                  ? tr('networkProxy.ruleUpdated')
+                  : tr('networkProxy.ruleSaved'),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppSemanticColors.of(context).danger,
+          ),
+        );
+      }
+    }
   }
 
   void _quickMockSession(ProxySession session) {
     final uri = Uri.tryParse(session.url);
-    final defaultPattern = uri != null ? uri.path : session.url;
+    final defaultPattern =
+        (uri != null && uri.path.isNotEmpty) ? uri.path : session.url;
     final initialRule = MockRule(
       id: 'rule_${DateTime.now().millisecondsSinceEpoch}',
       name: 'Mock: $defaultPattern',
@@ -1263,7 +1118,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       mockHeaders: session.responseHeaders,
       mockBody: session.responseBody,
     );
-    _showRuleEditDialog(initialRule).then((saved) {
+    _showRuleEditDialog(
+      initialRule,
+      sampleResponseJson: session.responseBody,
+    ).then((saved) {
       if (saved != null) {
         _loadRules();
         if (mounted) {
@@ -2238,6 +2096,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               rawBody: session.responseBody,
               contentType: contentType,
               title: tr('networkProxy.body'),
+              onMockField: (node) => _quickMockField(session, node),
             ),
           ),
         ],
