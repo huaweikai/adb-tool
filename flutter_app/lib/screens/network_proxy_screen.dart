@@ -15,6 +15,7 @@ import '../models/proxy_session.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../widgets/device_proxy_dialog.dart';
+import '../widgets/json_body_viewer.dart';
 import '../widgets/page_header_bar.dart';
 
 class NetworkProxyScreen extends StatefulWidget {
@@ -55,7 +56,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _wasActive = true;
 
   int _inspectorTab = 0; // 0: Response, 1: Request, 2: Overview
-  bool _prettyJson = true;
 
   bool _isScreenActive({bool listen = false}) {
     try {
@@ -1290,85 +1290,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     return buf.toString();
   }
 
-  Widget _buildHighlightedBody(BuildContext context, String raw) {
-    final text = _formatJsonString(raw);
-    final baseStyle = TextStyle(
-      fontFamily: AppFontFamily.mono,
-      fontFamilyFallback: AppFontFamily.monoFallback,
-      fontSize: 12,
-      height: 1.45,
-      color: Theme.of(context).colorScheme.onSurface,
-    );
-    if (text.isEmpty) {
-      return SelectableText(
-        '(Empty Body)',
-        style: baseStyle.copyWith(color: Theme.of(context).hintColor),
-      );
+  String? _findHeaderIgnoreCase(Map<String, String> headers, String name) {
+    final target = name.toLowerCase();
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == target) return entry.value;
     }
-
-    // Only syntax-highlight reasonably sized JSON strings to keep UI snappy
-    final trimmed = text.trimLeft();
-    if (_prettyJson &&
-        text.length <= 64 * 1024 &&
-        (trimmed.startsWith('{') || trimmed.startsWith('['))) {
-      final semantic = AppSemanticColors.of(context);
-      final tokenRegex = RegExp(
-        r'("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)',
-      );
-      final spans = <TextSpan>[];
-      int lastEnd = 0;
-      for (final match in tokenRegex.allMatches(text)) {
-        if (match.start > lastEnd) {
-          spans.add(TextSpan(text: text.substring(lastEnd, match.start)));
-        }
-        final strVal = match.group(1);
-        final colon = match.group(2);
-        final boolOrNull = match.group(3);
-        final numVal = match.group(4);
-        if (strVal != null) {
-          if (colon != null) {
-            spans.add(TextSpan(
-              text: strVal,
-              style: TextStyle(color: semantic.jsonKey, fontWeight: FontWeight.w500),
-            ));
-            spans.add(TextSpan(text: colon));
-          } else {
-            spans.add(TextSpan(
-              text: strVal,
-              style: TextStyle(color: semantic.jsonString),
-            ));
-          }
-        } else if (boolOrNull != null) {
-          spans.add(TextSpan(
-            text: boolOrNull,
-            style: TextStyle(color: semantic.jsonBool, fontWeight: FontWeight.w600),
-          ));
-        } else if (numVal != null) {
-          spans.add(TextSpan(
-            text: numVal,
-            style: TextStyle(color: semantic.jsonNumber),
-          ));
-        }
-        lastEnd = match.end;
-      }
-      if (lastEnd < text.length) {
-        spans.add(TextSpan(text: text.substring(lastEnd)));
-      }
-      return SelectableText.rich(TextSpan(style: baseStyle, children: spans));
-    }
-
-    return SelectableText(text, style: baseStyle);
-  }
-
-  String _formatJsonString(String raw) {
-    if (!_prettyJson) return raw;
-    try {
-      final dynamic decoded = jsonDecode(raw);
-      const encoder = JsonEncoder.withIndent('  ');
-      return encoder.convert(decoded);
-    } catch (_) {
-      return raw;
-    }
+    return null;
   }
 
   Color _getStatusColor(int code) {
@@ -1988,9 +1915,23 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 Expanded(
                   child: _selectedSession == null
                       ? Center(
-                          child: Text(
-                            tr('networkProxy.overview'),
-                            style: TextStyle(color: theme.disabledColor),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.http,
+                                size: 42,
+                                color: theme.disabledColor,
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              Text(
+                                tr('networkProxy.selectSessionHint'),
+                                style: TextStyle(
+                                  fontSize: AppFontSize.body,
+                                  color: theme.hintColor,
+                                ),
+                              ),
+                            ],
                           ),
                         )
                       : _buildInspector(context, _selectedSession!),
@@ -2004,15 +1945,22 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   Widget _buildInspector(BuildContext context, ProxySession session) {
     final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
     final uri = Uri.tryParse(session.url);
+    final statusColor = _getStatusColor(session.statusCode);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Inspector Header
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          color: theme.cardColor,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: semantic.surfaceElevated,
+            border: Border(
+              bottom: BorderSide(color: semantic.borderSubtle),
+            ),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2024,14 +1972,15 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: _getMethodColor(session.method).withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(4),
+                      color:
+                          _getMethodColor(session.method).withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(AppRadius.xs),
                     ),
                     child: Text(
                       session.method,
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        fontSize: 11,
+                        fontSize: AppFontSize.md,
                         color: _getMethodColor(session.method),
                       ),
                     ),
@@ -2040,15 +1989,18 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   Expanded(
                     child: SelectableText(
                       session.url,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.bold,
+                      style: TextStyle(
+                        fontFamily: AppFontFamily.mono,
+                        fontFamilyFallback: AppFontFamily.monoFallback,
+                        fontSize: AppFontSize.body,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                   IconButton(
                     tooltip: tr('networkProxy.copy'),
                     icon: const Icon(Icons.copy, size: 16),
+                    visualDensity: VisualDensity.compact,
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: session.url));
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -2060,6 +2012,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     IconButton(
                       tooltip: tr('networkProxy.copyCurl'),
                       icon: const Icon(Icons.terminal, size: 16),
+                      visualDensity: VisualDensity.compact,
                       onPressed: () {
                         Clipboard.setData(
                           ClipboardData(text: _buildCurlCommand(session)),
@@ -2071,6 +2024,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         );
                       },
                     ),
+                  const SizedBox(width: 4),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.purple.shade600,
@@ -2087,6 +2041,45 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       style: const TextStyle(fontSize: 11),
                     ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  StatusPill(
+                    label: session.statusCode > 0
+                        ? (session.statusText.isNotEmpty
+                            ? '${session.statusCode} ${session.statusText}'
+                            : '${session.statusCode}')
+                        : 'Pending',
+                    color: statusColor,
+                    showDot: true,
+                  ),
+                  _buildMetaChip(
+                    context,
+                    icon: Icons.timer_outlined,
+                    label: '${session.durationMs} ms',
+                  ),
+                  _buildMetaChip(
+                    context,
+                    icon: Icons.download_outlined,
+                    label: _formatSize(session.responseSize),
+                  ),
+                  if (session.requestSize > 0)
+                    _buildMetaChip(
+                      context,
+                      icon: Icons.upload_outlined,
+                      label: _formatSize(session.requestSize),
+                    ),
+                  if (session.clientIp.isNotEmpty)
+                    _buildMetaChip(
+                      context,
+                      icon: Icons.devices_outlined,
+                      label: session.clientIp,
+                    ),
                 ],
               ),
               if (session.isMocked) ...[
@@ -2141,20 +2134,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               _buildTabButton(0, tr('networkProxy.response')),
               _buildTabButton(1, tr('networkProxy.request')),
               _buildTabButton(2, tr('networkProxy.overview')),
-              const Spacer(),
-              if (_inspectorTab == 0 || _inspectorTab == 1)
-                Row(
-                  children: [
-                    Text(
-                      tr('networkProxy.formatted'),
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    Switch(
-                      value: _prettyJson,
-                      onChanged: (v) => setState(() => _prettyJson = v),
-                    ),
-                  ],
-                ),
             ],
           ),
         ),
@@ -2171,6 +2150,39 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildMetaChip(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+  }) {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: semantic.surfaceSubtle,
+        borderRadius: BorderRadius.circular(AppRadius.xs),
+        border: Border.all(color: semantic.borderSubtle),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: theme.hintColor),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: AppFontFamily.mono,
+              fontFamilyFallback: AppFontFamily.monoFallback,
+              fontSize: AppFontSize.sm,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2202,71 +2214,31 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   Widget _buildResponseTab(ProxySession session) {
-    return SingleChildScrollView(
+    final contentType =
+        _findHeaderIgnoreCase(session.responseHeaders, 'content-type');
+    return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Status code & quick info
-          Row(
-            children: [
-              Text(
-                'Status: ${session.statusCode}',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: _getStatusColor(session.statusCode),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Text('Size: ${_formatSize(session.responseSize)}'),
-              const Spacer(),
-              if (session.responseBody.isNotEmpty)
-                IconButton(
-                  tooltip: tr('networkProxy.copy'),
-                  icon: const Icon(Icons.copy, size: 16),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: session.responseBody));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(tr('networkProxy.copied'))),
-                    );
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          // Headers Expansion
-          if (session.responseHeaders.isNotEmpty)
-            ExpansionTile(
-              title: Text(
-                '${tr('networkProxy.headers')} (${session.responseHeaders.length})',
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-              ),
+          if (session.responseHeaders.isNotEmpty) ...[
+            _buildCollapsibleKeyValueSection(
+              key: ValueKey('resp_headers_${session.id}'),
+              title:
+                  '${tr('networkProxy.headers')} (${session.responseHeaders.length})',
+              entries: session.responseHeaders,
               initiallyExpanded: false,
-              tilePadding: EdgeInsets.zero,
-              children: [
-                _buildHeadersTable(session.responseHeaders),
-              ],
+              maxExpandedHeight: 200,
             ),
-          const SizedBox(height: 8),
-
-          // Body
-          Text(
-            tr('networkProxy.body'),
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-          ),
-          const SizedBox(height: 6),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: Theme.of(context).dividerColor.withValues(alpha: 0.3),
-              ),
+            const SizedBox(height: 10),
+          ],
+          Expanded(
+            child: JsonBodyViewer(
+              sessionKey: session.id,
+              rawBody: session.responseBody,
+              contentType: contentType,
+              title: tr('networkProxy.body'),
             ),
-            child: _buildHighlightedBody(context, session.responseBody),
           ),
         ],
       ),
@@ -2275,75 +2247,119 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   Widget _buildRequestTab(ProxySession session, Uri? uri) {
     final queryParams = uri?.queryParameters ?? {};
+    final contentType =
+        _findHeaderIgnoreCase(session.requestHeaders, 'content-type');
+    final hasBody = session.requestBody.isNotEmpty;
 
-    return SingleChildScrollView(
+    if (!hasBody) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (queryParams.isNotEmpty) ...[
+              _buildCollapsibleKeyValueSection(
+                key: ValueKey('req_query_${session.id}'),
+                title: '${tr('networkProxy.query')} (${queryParams.length})',
+                entries: queryParams,
+                initiallyExpanded: true,
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (session.requestHeaders.isNotEmpty)
+              _buildCollapsibleKeyValueSection(
+                key: ValueKey('req_headers_${session.id}'),
+                title:
+                    '${tr('networkProxy.headers')} (${session.requestHeaders.length})',
+                entries: session.requestHeaders,
+                initiallyExpanded: true,
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Query Parameters
           if (queryParams.isNotEmpty) ...[
-            Text(
-              '${tr('networkProxy.query')} (${queryParams.length})',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            _buildCollapsibleKeyValueSection(
+              key: ValueKey('req_query_${session.id}'),
+              title: '${tr('networkProxy.query')} (${queryParams.length})',
+              entries: queryParams,
+              initiallyExpanded: false,
+              maxExpandedHeight: 160,
             ),
-            const SizedBox(height: 6),
-            _buildHeadersTable(queryParams),
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
           ],
-
-          // Request Headers
           if (session.requestHeaders.isNotEmpty) ...[
-            ExpansionTile(
-              title: Text(
-                '${tr('networkProxy.headers')} (${session.requestHeaders.length})',
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-              ),
-              initiallyExpanded: true,
-              tilePadding: EdgeInsets.zero,
-              children: [
-                _buildHeadersTable(session.requestHeaders),
-              ],
+            _buildCollapsibleKeyValueSection(
+              key: ValueKey('req_headers_${session.id}'),
+              title:
+                  '${tr('networkProxy.headers')} (${session.requestHeaders.length})',
+              entries: session.requestHeaders,
+              initiallyExpanded: false,
+              maxExpandedHeight: 180,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
           ],
-
-          // Request Body
-          if (session.requestBody.isNotEmpty) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  tr('networkProxy.body'),
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-                IconButton(
-                  tooltip: tr('networkProxy.copy'),
-                  icon: const Icon(Icons.copy, size: 16),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: session.requestBody));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(tr('networkProxy.copied'))),
-                    );
-                  },
-                ),
-              ],
+          Expanded(
+            child: JsonBodyViewer(
+              sessionKey: session.id,
+              rawBody: session.requestBody,
+              contentType: contentType,
+              title: tr('networkProxy.body'),
             ),
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).cardColor,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: Theme.of(context).dividerColor.withValues(alpha: 0.3),
-                ),
-              ),
-              child: _buildHighlightedBody(context, session.requestBody),
-            ),
-          ],
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCollapsibleKeyValueSection({
+    Key? key,
+    required String title,
+    required Map<String, String> entries,
+    required bool initiallyExpanded,
+    double? maxExpandedHeight,
+  }) {
+    final semantic = AppSemanticColors.of(context);
+    final table = _buildHeadersTable(entries);
+    return Material(
+      color: semantic.surfaceSubtle,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        side: BorderSide(color: semantic.borderSubtle),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          key: key,
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          initiallyExpanded: initiallyExpanded,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+          childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          title: Text(
+            title,
+            style: const TextStyle(
+              fontSize: AppFontSize.body,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          children: [
+            if (maxExpandedHeight != null)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxExpandedHeight),
+                child: SingleChildScrollView(child: table),
+              )
+            else
+              table,
+          ],
+        ),
       ),
     );
   }
@@ -2399,49 +2415,95 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   Widget _buildHeadersTable(Map<String, String> headers) {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    final entries = headers.entries.toList();
     return Container(
       decoration: BoxDecoration(
-        border: Border.all(
-          color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
-        ),
-        borderRadius: BorderRadius.circular(6),
+        color: theme.cardColor,
+        border: Border.all(color: semantic.borderSubtle),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Table(
         columnWidths: const {
           0: IntrinsicColumnWidth(),
           1: FlexColumnWidth(),
+          2: FixedColumnWidth(32),
         },
-        children: headers.entries.map((e) {
-          return TableRow(
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: Theme.of(context).dividerColor.withValues(alpha: 0.1),
-                ),
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          for (var i = 0; i < entries.length; i++)
+            TableRow(
+              decoration: BoxDecoration(
+                color: i.isOdd
+                    ? semantic.surfaceSubtle.withValues(alpha: 0.55)
+                    : null,
+                border: i < entries.length - 1
+                    ? Border(
+                        bottom: BorderSide(
+                          color: semantic.borderSubtle.withValues(alpha: 0.5),
+                        ),
+                      )
+                    : null,
               ),
-            ),
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: SelectableText(
-                  e.key,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 11.5,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: SelectableText(
+                    entries[i].key,
+                    style: TextStyle(
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
+                      fontWeight: FontWeight.w600,
+                      fontSize: AppFontSize.md,
+                      color: semantic.jsonKey,
+                    ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: SelectableText(
-                  e.value,
-                  style:
-                      TextStyle(fontFamily: AppFontFamily.mono, fontSize: 11.5),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: SelectableText(
+                    entries[i].value,
+                    style: TextStyle(
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
+                      fontSize: AppFontSize.md,
+                    ),
+                  ),
                 ),
-              ),
-            ],
-          );
-        }).toList(),
+                IconButton(
+                  tooltip: tr('networkProxy.copy'),
+                  icon: Icon(
+                    Icons.copy,
+                    size: 13,
+                    color: theme.hintColor,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: entries[i].value));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(tr('networkProxy.copied')),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+        ],
       ),
     );
   }
