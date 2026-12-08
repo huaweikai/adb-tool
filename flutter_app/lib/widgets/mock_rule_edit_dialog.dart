@@ -254,54 +254,52 @@ class _QuickFieldMockDialogState extends State<_QuickFieldMockDialog> {
     required AppSemanticColors semantic,
   }) {
     final selected = _mode == mode;
-    return Expanded(
-      child: InkWell(
-        key: ValueKey('quick_mock_mode_$mode'),
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        onTap: () => setState(() => _mode = mode),
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
+    return InkWell(
+      key: ValueKey('quick_mock_mode_$mode'),
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      onTap: () => setState(() => _mode = mode),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: selected
+              ? color.withValues(alpha: 0.1)
+              : semantic.surfaceSubtle,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(
             color: selected
-                ? color.withValues(alpha: 0.1)
-                : semantic.surfaceSubtle,
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            border: Border.all(
-              color: selected
-                  ? color.withValues(alpha: 0.6)
-                  : semantic.borderSubtle,
-              width: selected ? 1.5 : 1,
-            ),
+                ? color.withValues(alpha: 0.6)
+                : semantic.borderSubtle,
+            width: selected ? 1.5 : 1,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(icon, size: 15, color: selected ? color : theme.hintColor),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: AppFontSize.body,
-                        fontWeight: FontWeight.w600,
-                        color: selected ? color : theme.colorScheme.onSurface,
-                      ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 15, color: selected ? color : theme.hintColor),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: AppFontSize.body,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? color : theme.colorScheme.onSurface,
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                desc,
-                style: TextStyle(
-                  fontSize: AppFontSize.md,
-                  color: theme.hintColor,
                 ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              desc,
+              style: TextStyle(
+                fontSize: AppFontSize.md,
+                color: theme.hintColor,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -314,119 +312,145 @@ class _QuickFieldMockDialogState extends State<_QuickFieldMockDialog> {
     final matchingRule = _matchingRule;
     final currentValPreview = formatValueForPatchInput(widget.node.value);
 
-    return AlertDialog(
-      title: Row(
-        children: [
-          Icon(Icons.auto_fix_high, color: Colors.purple.shade400, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              tr('networkProxy.quickFieldMockTitle'),
-              overflow: TextOverflow.ellipsis,
-            ),
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final maxW = viewport.maxWidth.isFinite
+            ? viewport.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final hInset = maxW < 520 ? 16.0 : 40.0;
+        final dialogWidth = (maxW - hInset * 2 - 48).clamp(240.0, 560.0);
+        final isNarrow = dialogWidth < 380;
+
+        final patchModeCard = _buildModeOption(
+          mode: 'json_patch',
+          title: tr('networkProxy.quickFieldModePatch'),
+          desc: tr('networkProxy.quickFieldModePatchDesc'),
+          icon: Icons.tune,
+          color: Colors.teal,
+          theme: theme,
+          semantic: semantic,
+        );
+        final fullMockModeCard = _buildModeOption(
+          mode: 'mock',
+          title: tr('networkProxy.quickFieldModeFullMock'),
+          desc: tr('networkProxy.quickFieldModeFullMockDesc'),
+          icon: Icons.reply_all,
+          color: Colors.purple,
+          theme: theme,
+          semantic: semantic,
+        );
+
+        return AlertDialog(
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: hInset,
+            vertical: 20,
           ),
-        ],
-      ),
-      content: SizedBox(
-        width: 560,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+          title: Row(
             children: [
-              // Endpoint & target JSONPath card
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: semantic.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                  border: Border.all(color: semantic.borderSubtle),
+              Icon(Icons.auto_fix_high, color: Colors.purple.shade400, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  tr('networkProxy.quickFieldMockTitle'),
+                  overflow: TextOverflow.ellipsis,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${widget.session.method} $_defaultPattern',
-                      style: TextStyle(
-                        fontFamily: AppFontFamily.mono,
-                        fontFamilyFallback: AppFontFamily.monoFallback,
-                        fontSize: AppFontSize.md,
-                        color: theme.hintColor,
-                      ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: dialogWidth,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Endpoint & target JSONPath card
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: semantic.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(color: semantic.borderSubtle),
                     ),
-                    const SizedBox(height: 4),
-                    SelectableText(
-                      _effectivePath,
-                      style: TextStyle(
-                        fontFamily: AppFontFamily.mono,
-                        fontFamilyFallback: AppFontFamily.monoFallback,
-                        fontSize: AppFontSize.body,
-                        fontWeight: FontWeight.bold,
-                        color: semantic.jsonKey,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${widget.session.method} $_defaultPattern',
+                          style: TextStyle(
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback,
+                            fontSize: AppFontSize.md,
+                            color: theme.hintColor,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        SelectableText(
+                          _effectivePath,
+                          style: TextStyle(
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback,
+                            fontSize: AppFontSize.body,
+                            fontWeight: FontWeight.bold,
+                            color: semantic.jsonKey,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${tr('networkProxy.quickFieldCurrentValue')}: $currentValPreview',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback,
+                            fontSize: AppFontSize.md,
+                            color: theme.hintColor,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${tr('networkProxy.quickFieldCurrentValue')}: $currentValPreview',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: AppFontFamily.mono,
-                        fontFamilyFallback: AppFontFamily.monoFallback,
-                        fontSize: AppFontSize.md,
-                        color: theme.hintColor,
+                  ),
+
+                  if (_wildcardPath case final wc?) ...[
+                    const SizedBox(height: 6),
+                    CheckboxListTile(
+                      key: const ValueKey('quick_mock_wildcard_cb'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _useWildcard,
+                      onChanged: (v) => setState(() => _useWildcard = v ?? false),
+                      title: Text(
+                        tr(
+                          'networkProxy.quickFieldApplyToAllItems',
+                          {'path': wc},
+                        ),
+                        style: const TextStyle(fontSize: AppFontSize.body),
                       ),
                     ),
                   ],
-                ),
-              ),
 
-              if (_wildcardPath case final wc?) ...[
-                const SizedBox(height: 6),
-                CheckboxListTile(
-                  key: const ValueKey('quick_mock_wildcard_cb'),
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: _useWildcard,
-                  onChanged: (v) => setState(() => _useWildcard = v ?? false),
-                  title: Text(
-                    tr(
-                      'networkProxy.quickFieldApplyToAllItems',
-                      {'path': wc},
+                  const SizedBox(height: 10),
+                  // Mode selection: JSON Patch vs Full Mock
+                  if (isNarrow)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        patchModeCard,
+                        const SizedBox(height: 8),
+                        fullMockModeCard,
+                      ],
+                    )
+                  else
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: patchModeCard),
+                        const SizedBox(width: 10),
+                        Expanded(child: fullMockModeCard),
+                      ],
                     ),
-                    style: const TextStyle(fontSize: AppFontSize.body),
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: 10),
-              // Mode selection: JSON Patch vs Full Mock
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildModeOption(
-                    mode: 'json_patch',
-                    title: tr('networkProxy.quickFieldModePatch'),
-                    desc: tr('networkProxy.quickFieldModePatchDesc'),
-                    icon: Icons.tune,
-                    color: Colors.teal,
-                    theme: theme,
-                    semantic: semantic,
-                  ),
-                  const SizedBox(width: 10),
-                  _buildModeOption(
-                    mode: 'mock',
-                    title: tr('networkProxy.quickFieldModeFullMock'),
-                    desc: tr('networkProxy.quickFieldModeFullMockDesc'),
-                    icon: Icons.reply_all,
-                    color: Colors.purple,
-                    theme: theme,
-                    semantic: semantic,
-                  ),
-                ],
-              ),
 
               if (matchingRule != null) ...[
                 const SizedBox(height: 8),
@@ -454,7 +478,10 @@ class _QuickFieldMockDialogState extends State<_QuickFieldMockDialog> {
 
               const SizedBox(height: 12),
               // Operation + Value Type row
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SizedBox(
                     width: 140,
@@ -490,8 +517,7 @@ class _QuickFieldMockDialogState extends State<_QuickFieldMockDialog> {
                       },
                     ),
                   ),
-                  if (_op == 'set') ...[
-                    const SizedBox(width: 10),
+                  if (_op == 'set')
                     SizedBox(
                       width: 160,
                       child: DropdownButtonFormField<String>(
@@ -527,7 +553,6 @@ class _QuickFieldMockDialogState extends State<_QuickFieldMockDialog> {
                         },
                       ),
                     ),
-                  ],
                 ],
               ),
 
@@ -615,6 +640,8 @@ class _QuickFieldMockDialogState extends State<_QuickFieldMockDialog> {
           child: Text(tr('networkProxy.save')),
         ),
       ],
+    );
+      },
     );
   }
 }
@@ -914,24 +941,39 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
 
     final picked = await showDialog<JsonTreeNode>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(tr('networkProxy.patchPickFromSample')),
-        content: SizedBox(
-          width: 640,
-          height: 440,
-          child: JsonBodyViewer(
-            rawBody: sample,
-            contentType: 'application/json',
-            treeOnly: true,
-            onEditNode: (node) => Navigator.pop(ctx, node),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(tr('networkProxy.cancel')),
-          ),
-        ],
+      builder: (ctx) => LayoutBuilder(
+        builder: (ctx, viewport) {
+          final maxW = viewport.maxWidth.isFinite
+              ? viewport.maxWidth
+              : MediaQuery.sizeOf(ctx).width;
+          final maxH = viewport.maxHeight.isFinite
+              ? viewport.maxHeight
+              : MediaQuery.sizeOf(ctx).height;
+          final hInset = maxW < 520 ? 16.0 : 40.0;
+          return AlertDialog(
+            insetPadding: EdgeInsets.symmetric(
+              horizontal: hInset,
+              vertical: 20,
+            ),
+            title: Text(tr('networkProxy.patchPickFromSample')),
+            content: SizedBox(
+              width: (maxW - hInset * 2 - 48).clamp(240.0, 640.0),
+              height: (maxH - 220).clamp(200.0, 440.0),
+              child: JsonBodyViewer(
+                rawBody: sample,
+                contentType: 'application/json',
+                treeOnly: true,
+                onEditNode: (node) => Navigator.pop(ctx, node),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(tr('networkProxy.cancel')),
+              ),
+            ],
+          );
+        },
       ),
     );
 
@@ -1023,12 +1065,11 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
     final canTreeEdit = _canTreeEdit;
     final effectiveTab = (canTreeEdit && _mockBodyTab == 0) ? 0 : 1;
 
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Collapsible Headers
-          Material(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Collapsible Headers
+        Material(
             color: semantic.surfaceSubtle,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppRadius.sm),
@@ -1296,7 +1337,6 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
               ),
             ),
         ],
-      ),
     );
   }
 
@@ -1346,21 +1386,24 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
     );
   }
 
-  Widget _buildJsonPatchEditor(ThemeData theme, AppSemanticColors semantic) {
+  Widget _buildJsonPatchEditor(
+    ThemeData theme,
+    AppSemanticColors semantic, {
+    required bool isNarrowDialog,
+  }) {
     final hasSampleJson = widget.sampleResponseJson != null &&
         (widget.sampleResponseJson!.trim().startsWith('{') ||
             widget.sampleResponseJson!.trim().startsWith('['));
 
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ElevatedButton.icon(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ElevatedButton.icon(
                 key: const ValueKey('patch_add_row_btn'),
                 onPressed: () {
                   setState(() {
@@ -1411,6 +1454,168 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (ctx, i) {
                       final row = _patchRows[i];
+                      final pathField = TextField(
+                        key: ValueKey('patch_path_$i'),
+                        controller: row.pathCtrl,
+                        style: TextStyle(
+                          fontFamily: AppFontFamily.mono,
+                          fontFamilyFallback: AppFontFamily.monoFallback,
+                          fontSize: AppFontSize.md,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: tr('networkProxy.patchPathHint'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 8,
+                          ),
+                        ),
+                      );
+                      final opDropdown = SizedBox(
+                        width: 100,
+                        child: DropdownButtonFormField<String>(
+                          initialValue: row.op,
+                          isDense: true,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 6,
+                            ),
+                          ),
+                          items: [
+                            DropdownMenuItem(
+                              value: 'set',
+                              child: Text(
+                                tr('networkProxy.patchOpSet'),
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: AppFontSize.md,
+                                ),
+                              ),
+                            ),
+                            DropdownMenuItem(
+                              value: 'delete',
+                              child: Text(
+                                tr('networkProxy.patchOpDelete'),
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: AppFontSize.md,
+                                ),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => row.op = v);
+                          },
+                        ),
+                      );
+                      final typeDropdown = SizedBox(
+                        width: 108,
+                        child: DropdownButtonFormField<String>(
+                          initialValue: row.valueType,
+                          isDense: true,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 6,
+                            ),
+                          ),
+                          items: const [
+                            'auto',
+                            'string',
+                            'number',
+                            'bool',
+                            'null',
+                            'json',
+                          ]
+                              .map(
+                                (t) => DropdownMenuItem(
+                                  value: t,
+                                  child: Text(
+                                    _patchTypeLabel(t),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: AppFontSize.md,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => row.valueType = v);
+                          },
+                        ),
+                      );
+                      final valueEditor = row.valueType == 'bool'
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Switch(
+                                  value: row.boolValue,
+                                  onChanged: (v) =>
+                                      setState(() => row.boolValue = v),
+                                ),
+                                Text(
+                                  row.boolValue.toString(),
+                                  style: TextStyle(
+                                    fontFamily: AppFontFamily.mono,
+                                    fontSize: AppFontSize.md,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : row.valueType == 'null'
+                              ? Text(
+                                  'null',
+                                  style: TextStyle(
+                                    fontFamily: AppFontFamily.mono,
+                                    fontStyle: FontStyle.italic,
+                                    color: theme.hintColor,
+                                  ),
+                                )
+                              : TextField(
+                                  key: ValueKey('patch_value_$i'),
+                                  controller: row.valueCtrl,
+                                  style: TextStyle(
+                                    fontFamily: AppFontFamily.mono,
+                                    fontFamilyFallback:
+                                        AppFontFamily.monoFallback,
+                                    fontSize: AppFontSize.md,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText:
+                                        tr('networkProxy.patchValueHint'),
+                                    border: const OutlineInputBorder(),
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                );
+                      final deleteBtn = IconButton(
+                        tooltip: tr('networkProxy.delete'),
+                        icon: Icon(
+                          Icons.delete_outline,
+                          size: 17,
+                          color: semantic.danger,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          setState(() {
+                            final removed = _patchRows.removeAt(i);
+                            removed.dispose();
+                          });
+                        },
+                      );
+
                       return Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
@@ -1418,234 +1623,91 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                           borderRadius: BorderRadius.circular(AppRadius.sm),
                           border: Border.all(color: semantic.borderSubtle),
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: TextField(
-                                key: ValueKey('patch_path_$i'),
-                                controller: row.pathCtrl,
-                                style: TextStyle(
-                                  fontFamily: AppFontFamily.mono,
-                                  fontFamilyFallback:
-                                      AppFontFamily.monoFallback,
-                                  fontSize: AppFontSize.md,
-                                ),
-                                decoration: InputDecoration(
-                                  hintText: tr('networkProxy.patchPathHint'),
-                                  border: const OutlineInputBorder(),
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 8,
+                        child: isNarrowDialog
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(child: pathField),
+                                      deleteBtn,
+                                    ],
                                   ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            SizedBox(
-                              width: 100,
-                              child: DropdownButtonFormField<String>(
-                                initialValue: row.op,
-                                isDense: true,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 6,
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      opDropdown,
+                                      if (row.op == 'set') typeDropdown,
+                                    ],
                                   ),
-                                ),
-                                items: [
-                                  DropdownMenuItem(
-                                    value: 'set',
-                                    child: Text(
-                                      tr('networkProxy.patchOpSet'),
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: AppFontSize.md,
-                                      ),
-                                    ),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'delete',
-                                    child: Text(
-                                      tr('networkProxy.patchOpDelete'),
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: AppFontSize.md,
-                                      ),
-                                    ),
-                                  ),
+                                  if (row.op == 'set') ...[
+                                    const SizedBox(height: 6),
+                                    valueEditor,
+                                  ],
                                 ],
-                                onChanged: (v) {
-                                  if (v != null) setState(() => row.op = v);
-                                },
+                              )
+                            : Row(
+                                children: [
+                                  Expanded(flex: 3, child: pathField),
+                                  const SizedBox(width: 6),
+                                  opDropdown,
+                                  if (row.op == 'set') ...[
+                                    const SizedBox(width: 6),
+                                    typeDropdown,
+                                    const SizedBox(width: 6),
+                                    Expanded(flex: 2, child: valueEditor),
+                                  ] else
+                                    const Spacer(flex: 2),
+                                  deleteBtn,
+                                ],
                               ),
-                            ),
-                            if (row.op == 'set') ...[
-                              const SizedBox(width: 6),
-                              SizedBox(
-                                width: 108,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: row.valueType,
-                                  isDense: true,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    border: OutlineInputBorder(),
-                                    isDense: true,
-                                    contentPadding: EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 6,
-                                    ),
-                                  ),
-                                  items: const [
-                                    'auto',
-                                    'string',
-                                    'number',
-                                    'bool',
-                                    'null',
-                                    'json',
-                                  ]
-                                      .map(
-                                        (t) => DropdownMenuItem(
-                                          value: t,
-                                          child: Text(
-                                            _patchTypeLabel(t),
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: AppFontSize.md,
-                                            ),
-                                          ),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (v) {
-                                    if (v != null) {
-                                      setState(() => row.valueType = v);
-                                    }
-                                  },
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                flex: 2,
-                                child: row.valueType == 'bool'
-                                    ? Row(
-                                        children: [
-                                          Switch(
-                                            value: row.boolValue,
-                                            onChanged: (v) => setState(
-                                              () => row.boolValue = v,
-                                            ),
-                                          ),
-                                          Text(
-                                            row.boolValue.toString(),
-                                            style: TextStyle(
-                                              fontFamily: AppFontFamily.mono,
-                                              fontSize: AppFontSize.md,
-                                            ),
-                                          ),
-                                        ],
-                                      )
-                                    : row.valueType == 'null'
-                                        ? Text(
-                                            'null',
-                                            style: TextStyle(
-                                              fontFamily: AppFontFamily.mono,
-                                              fontStyle: FontStyle.italic,
-                                              color: theme.hintColor,
-                                            ),
-                                          )
-                                        : TextField(
-                                            key: ValueKey('patch_value_$i'),
-                                            controller: row.valueCtrl,
-                                            style: TextStyle(
-                                              fontFamily: AppFontFamily.mono,
-                                              fontFamilyFallback:
-                                                  AppFontFamily.monoFallback,
-                                              fontSize: AppFontSize.md,
-                                            ),
-                                            decoration: InputDecoration(
-                                              hintText: tr(
-                                                'networkProxy.patchValueHint',
-                                              ),
-                                              border:
-                                                  const OutlineInputBorder(),
-                                              isDense: true,
-                                              contentPadding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 8,
-                                                vertical: 8,
-                                              ),
-                                            ),
-                                          ),
-                              ),
-                            ] else
-                              const Spacer(flex: 2),
-                            IconButton(
-                              tooltip: tr('networkProxy.delete'),
-                              icon: Icon(
-                                Icons.delete_outline,
-                                size: 17,
-                                color: semantic.danger,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  final removed = _patchRows.removeAt(i);
-                                  removed.dispose();
-                                });
-                              },
-                            ),
-                          ],
-                        ),
                       );
                     },
                   ),
           ),
         ],
-      ),
     );
   }
 
   Widget _buildRewriteEditor() {
-    return Expanded(
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _findCtrl,
-              maxLines: 3,
-              style: TextStyle(
-                fontFamily: AppFontFamily.mono,
-                fontFamilyFallback: AppFontFamily.monoFallback,
-                fontSize: AppFontSize.body,
-              ),
-              decoration: InputDecoration(
-                labelText: tr('networkProxy.ruleFind'),
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _findCtrl,
+            maxLines: 3,
+            style: TextStyle(
+              fontFamily: AppFontFamily.mono,
+              fontFamilyFallback: AppFontFamily.monoFallback,
+              fontSize: AppFontSize.body,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _replaceCtrl,
-              maxLines: 3,
-              style: TextStyle(
-                fontFamily: AppFontFamily.mono,
-                fontFamilyFallback: AppFontFamily.monoFallback,
-                fontSize: AppFontSize.body,
-              ),
-              decoration: InputDecoration(
-                labelText: tr('networkProxy.ruleReplace'),
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
+            decoration: InputDecoration(
+              labelText: tr('networkProxy.ruleFind'),
+              border: const OutlineInputBorder(),
+              isDense: true,
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _replaceCtrl,
+            maxLines: 3,
+            style: TextStyle(
+              fontFamily: AppFontFamily.mono,
+              fontFamilyFallback: AppFontFamily.monoFallback,
+              fontSize: AppFontSize.body,
+            ),
+            decoration: InputDecoration(
+              labelText: tr('networkProxy.ruleReplace'),
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1655,17 +1717,93 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
     final theme = Theme.of(context);
     final semantic = AppSemanticColors.of(context);
 
-    return AlertDialog(
-      title: Text(
-        _isNew ? tr('networkProxy.addRule') : tr('networkProxy.editRule'),
-      ),
-      content: SizedBox(
-        width: 780,
-        height: 560,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Row 1: Rule name + Action + Enabled
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final maxW = viewport.maxWidth.isFinite
+            ? viewport.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final maxH = viewport.maxHeight.isFinite
+            ? viewport.maxHeight
+            : MediaQuery.sizeOf(context).height;
+        final horizontalInset = maxW < 520 ? 16.0 : 40.0;
+        final verticalInset = maxH < 640 ? 16.0 : 24.0;
+        final dialogWidth =
+            (maxW - horizontalInset * 2 - 48).clamp(240.0, 780.0);
+        final dialogHeight =
+            (maxH - verticalInset * 2 - 160).clamp(200.0, 560.0);
+        final isNarrowDialog = dialogWidth < 560;
+        final isCompactHeight = isNarrowDialog || dialogHeight < 420;
+
+        final editorSection = _action == 'mock'
+            ? _buildMockBodyEditor(theme, semantic)
+            : _action == 'json_patch'
+                ? _buildJsonPatchEditor(
+                    theme,
+                    semantic,
+                    isNarrowDialog: isNarrowDialog,
+                  )
+                : _buildRewriteEditor();
+
+        final formFields = <Widget>[
+          // Row 1: Rule name + Action + Enabled
+          if (isNarrowDialog) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _nameCtrl,
+                    decoration: InputDecoration(
+                      labelText: tr('networkProxy.ruleName'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Switch(
+                  value: _enabled,
+                  onChanged: (v) => setState(() => _enabled = v),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              key: const ValueKey('rule_action_dropdown'),
+              initialValue: _action,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: tr('networkProxy.ruleAction'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+              items: [
+                DropdownMenuItem(
+                  value: 'mock',
+                  child: Text(
+                    tr('networkProxy.actionMock'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: 'json_patch',
+                  child: Text(
+                    tr('networkProxy.actionJsonPatch'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: 'rewrite',
+                  child: Text(
+                    tr('networkProxy.actionRewrite'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              onChanged: (val) {
+                if (val != null) setState(() => _action = val);
+              },
+            ),
+          ] else
             Row(
               children: [
                 Expanded(
@@ -1735,9 +1873,75 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+          const SizedBox(height: 10),
 
-            // Row 2: Method + URL Pattern + Regex + Status
+          // Row 2: Method + URL Pattern + Status + Regex
+          if (isNarrowDialog) ...[
+            Row(
+              children: [
+                SizedBox(
+                  width: 84,
+                  child: TextField(
+                    controller: _methodCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Method',
+                      hintText: 'GET/POST',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _patternCtrl,
+                    decoration: InputDecoration(
+                      labelText: tr('networkProxy.ruleUrlPattern'),
+                      hintText: '/api/v1/user',
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 165,
+                  child: TextField(
+                    controller:
+                        _action == 'mock' ? _statusCtrl : _newStatusCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: _action == 'mock'
+                          ? tr('networkProxy.ruleMockStatus')
+                          : tr('networkProxy.ruleNewStatus'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Checkbox(
+                      value: _isRegex,
+                      onChanged: (v) => setState(() => _isRegex = v ?? false),
+                    ),
+                    Text(
+                      tr('networkProxy.ruleIsRegex'),
+                      style: const TextStyle(fontSize: AppFontSize.body),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ] else
             Row(
               children: [
                 SizedBox(
@@ -1768,7 +1972,8 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                 SizedBox(
                   width: 165,
                   child: TextField(
-                    controller: _action == 'mock' ? _statusCtrl : _newStatusCtrl,
+                    controller:
+                        _action == 'mock' ? _statusCtrl : _newStatusCtrl,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
                       labelText: _action == 'mock'
@@ -1790,50 +1995,72 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+          const SizedBox(height: 12),
 
-            if (_saveError != null) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(8),
-                margin: const EdgeInsets.only(bottom: 8),
-                decoration: BoxDecoration(
-                  color: semantic.danger.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(AppRadius.xs),
-                  border: Border.all(
-                    color: semantic.danger.withValues(alpha: 0.35),
-                  ),
-                ),
-                child: Text(
-                  _saveError!,
-                  style: TextStyle(
-                    fontSize: AppFontSize.body,
-                    color: semantic.danger,
-                  ),
+          if (_saveError != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: BoxDecoration(
+                color: semantic.danger.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(AppRadius.xs),
+                border: Border.all(
+                  color: semantic.danger.withValues(alpha: 0.35),
                 ),
               ),
-            ],
+              child: Text(
+                _saveError!,
+                style: TextStyle(
+                  fontSize: AppFontSize.body,
+                  color: semantic.danger,
+                ),
+              ),
+            ),
+        ];
 
-            if (_action == 'mock')
-              _buildMockBodyEditor(theme, semantic)
-            else if (_action == 'json_patch')
-              _buildJsonPatchEditor(theme, semantic)
-            else
-              _buildRewriteEditor(),
+        return AlertDialog(
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: horizontalInset,
+            vertical: verticalInset,
+          ),
+          title: Text(
+            _isNew ? tr('networkProxy.addRule') : tr('networkProxy.editRule'),
+          ),
+          content: SizedBox(
+            width: dialogWidth,
+            height: dialogHeight,
+            child: isCompactHeight
+                ? SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ...formFields,
+                        SizedBox(height: 240, child: editorSection),
+                      ],
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ...formFields,
+                      Expanded(child: editorSection),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.pop(context),
+              child: Text(tr('networkProxy.cancel')),
+            ),
+            ElevatedButton(
+              key: const ValueKey('mock_rule_save_btn'),
+              onPressed: _saving ? null : _handleSave,
+              child: Text(tr('networkProxy.save')),
+            ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: Text(tr('networkProxy.cancel')),
-        ),
-        ElevatedButton(
-          key: const ValueKey('mock_rule_save_btn'),
-          onPressed: _saving ? null : _handleSave,
-          child: Text(tr('networkProxy.save')),
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -1894,115 +2121,131 @@ class _InlineFieldValueDialogState extends State<_InlineFieldValueDialog> {
   @override
   Widget build(BuildContext context) {
     final semantic = AppSemanticColors.of(context);
-    return AlertDialog(
-      title: Text(tr('networkProxy.editField')),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SelectableText(
-              widget.node.path,
-              style: TextStyle(
-                fontFamily: AppFontFamily.mono,
-                fontFamilyFallback: AppFontFamily.monoFallback,
-                fontSize: AppFontSize.body,
-                fontWeight: FontWeight.bold,
-                color: semantic.jsonKey,
-              ),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedType,
-              isDense: true,
-              isExpanded: true,
-              decoration: InputDecoration(
-                labelText: tr('networkProxy.patchValueType'),
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: const ['string', 'number', 'bool', 'null', 'json']
-                  .map(
-                    (t) => DropdownMenuItem(
-                      value: t,
-                      child: Text(
-                        _patchTypeLabel(t),
-                        overflow: TextOverflow.ellipsis,
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final maxW = viewport.maxWidth.isFinite
+            ? viewport.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final hInset = maxW < 520 ? 16.0 : 40.0;
+        final dialogW = (maxW - hInset * 2 - 48).clamp(240.0, 440.0);
+        return AlertDialog(
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: hInset,
+            vertical: 20,
+          ),
+          title: Text(tr('networkProxy.editField')),
+          content: SizedBox(
+            width: dialogW,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SelectableText(
+                    widget.node.path,
+                    style: TextStyle(
+                      fontFamily: AppFontFamily.mono,
+                      fontFamilyFallback: AppFontFamily.monoFallback,
+                      fontSize: AppFontSize.body,
+                      fontWeight: FontWeight.bold,
+                      color: semantic.jsonKey,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _selectedType,
+                    isDense: true,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: tr('networkProxy.patchValueType'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const ['string', 'number', 'bool', 'null', 'json']
+                        .map(
+                          (t) => DropdownMenuItem(
+                            value: t,
+                            child: Text(
+                              _patchTypeLabel(t),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() {
+                          _selectedType = v;
+                          _err = null;
+                        });
+                      }
+                    },
+                  ),
+                  if (_selectedType != 'null') ...[
+                    const SizedBox(height: 12),
+                    if (_selectedType == 'bool')
+                      Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('true'),
+                            selected: _boolVal,
+                            onSelected: (_) => setState(() => _boolVal = true),
+                          ),
+                          const SizedBox(width: 8),
+                          ChoiceChip(
+                            label: const Text('false'),
+                            selected: !_boolVal,
+                            onSelected: (_) => setState(() => _boolVal = false),
+                          ),
+                        ],
+                      )
+                    else
+                      TextField(
+                        key: const ValueKey('tree_inline_value_input'),
+                        controller: _ctrl,
+                        autofocus: true,
+                        maxLines: _selectedType == 'json' ? 6 : 1,
+                        style: TextStyle(
+                          fontFamily: AppFontFamily.mono,
+                          fontFamilyFallback: AppFontFamily.monoFallback,
+                          fontSize: AppFontSize.body,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: tr('networkProxy.quickFieldNewValue'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onSubmitted:
+                            _selectedType == 'json' ? null : (_) => _submit(),
+                      ),
+                  ],
+                  if (_err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _err!,
+                      style: TextStyle(
+                        fontSize: AppFontSize.body,
+                        color: semantic.danger,
                       ),
                     ),
-                  )
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) {
-                  setState(() {
-                    _selectedType = v;
-                    _err = null;
-                  });
-                }
-              },
-            ),
-            if (_selectedType != 'null') ...[
-              const SizedBox(height: 12),
-              if (_selectedType == 'bool')
-                Row(
-                  children: [
-                    ChoiceChip(
-                      label: const Text('true'),
-                      selected: _boolVal,
-                      onSelected: (_) => setState(() => _boolVal = true),
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('false'),
-                      selected: !_boolVal,
-                      onSelected: (_) => setState(() => _boolVal = false),
-                    ),
                   ],
-                )
-              else
-                TextField(
-                  key: const ValueKey('tree_inline_value_input'),
-                  controller: _ctrl,
-                  autofocus: true,
-                  maxLines: _selectedType == 'json' ? 6 : 1,
-                  style: TextStyle(
-                    fontFamily: AppFontFamily.mono,
-                    fontFamilyFallback: AppFontFamily.monoFallback,
-                    fontSize: AppFontSize.body,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: tr('networkProxy.quickFieldNewValue'),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  onSubmitted: _selectedType == 'json' ? null : (_) => _submit(),
-                ),
-            ],
-            if (_err != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _err!,
-                style: TextStyle(
-                  fontSize: AppFontSize.body,
-                  color: semantic.danger,
-                ),
+                ],
               ),
-            ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('networkProxy.cancel')),
+            ),
+            ElevatedButton(
+              key: const ValueKey('tree_inline_value_save'),
+              onPressed: _submit,
+              child: Text(tr('networkProxy.save')),
+            ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('networkProxy.cancel')),
-        ),
-        ElevatedButton(
-          key: const ValueKey('tree_inline_value_save'),
-          onPressed: _submit,
-          child: Text(tr('networkProxy.save')),
-        ),
-      ],
+        );
+      },
     );
   }
 }

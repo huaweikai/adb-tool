@@ -444,5 +444,84 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('A100', findRichText: true), findsOneWidget);
     });
+
+    testWidgets(
+        'renders cleanly without overflow at narrow window widths (420px & 680px)',
+        (tester) async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final provider = DeviceProvider(db: db);
+      final locale = LocaleProvider();
+      setLang('en');
+      addTearDown(() async {
+        provider.dispose();
+        locale.dispose();
+        await db.close();
+      });
+
+      final session = ProxySession(
+        id: 'sess_narrow',
+        timestamp: DateTime(2026, 12, 8, 22, 0).millisecondsSinceEpoch,
+        method: 'POST',
+        url: 'https://api.example.com/v1/very/long/endpoint/path?foo=bar&token=abc',
+        host: 'api.example.com',
+        path: '/v1/very/long/endpoint/path',
+        scheme: 'https',
+        statusCode: 200,
+        statusText: 'OK',
+        durationMs: 123,
+        reqHeaders: const {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer very-long-token-value',
+        },
+        reqBody: '{"sku":"A100","nested":{"deep":{"flag":true}}}',
+        reqSize: 48,
+        respHeaders: const {'Content-Type': 'application/json'},
+        respBody: '{"code":0,"data":{"orderId":"ORD-99","paid":true}}',
+        respSize: 50,
+        isMocked: true,
+        matchedRule: 'Patch: /v1/very/long/endpoint/path',
+        clientIP: '127.0.0.1:54321',
+      );
+      final api = _FakeSessionApiClient([session]);
+
+      for (final size in const [Size(420, 620), Size(680, 560)]) {
+        await tester.binding.setSurfaceSize(size);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<ApiClient>.value(value: api),
+              ChangeNotifierProvider<DeviceProvider>.value(value: provider),
+              ChangeNotifierProvider<LocaleProvider>.value(value: locale),
+              Provider<DeviceScreenActiveScope>.value(
+                value: const DeviceScreenActiveScope(true),
+              ),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(body: NetworkProxyScreen()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Select session and exercise Response, Request, and Overview tabs
+        await tester.tap(find.text('/v1/very/long/endpoint/path'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.ensureVisible(find.text('Request'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Request'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.ensureVisible(find.text('Overview'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Overview'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.binding.setSurfaceSize(null);
+    });
   });
 }

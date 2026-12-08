@@ -592,22 +592,39 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             }
           }
 
-          return AlertDialog(
-            title: Row(
-              children: [
-                const Icon(Icons.verified_user, color: Colors.teal),
-                const SizedBox(width: 8),
-                Expanded(child: Text(tr('networkProxy.caTitle'))),
-                ElevatedButton.icon(
-                  onPressed: busy ? null : handleImport,
-                  icon: const Icon(Icons.upload_file, size: 16),
-                  label: Text(tr('networkProxy.caImportCustom')),
+          return LayoutBuilder(
+            builder: (ctx, viewport) {
+              final maxW = viewport.maxWidth.isFinite
+                  ? viewport.maxWidth
+                  : MediaQuery.sizeOf(ctx).width;
+              final hInset = maxW < 520 ? 16.0 : 40.0;
+              final dialogW = (maxW - hInset * 2 - 48).clamp(240.0, 640.0);
+              return AlertDialog(
+                insetPadding: EdgeInsets.symmetric(
+                  horizontal: hInset,
+                  vertical: 20,
                 ),
-              ],
-            ),
-            content: SizedBox(
-              width: 640,
-              child: SingleChildScrollView(
+                title: Row(
+                  children: [
+                    const Icon(Icons.verified_user, color: Colors.teal),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        tr('networkProxy.caTitle'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: busy ? null : handleImport,
+                      icon: const Icon(Icons.upload_file, size: 16),
+                      label: Text(tr('networkProxy.caImportCustom')),
+                    ),
+                  ],
+                ),
+                content: SizedBox(
+                  width: dialogW,
+                  child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -650,113 +667,136 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                 : Colors.grey.withValues(alpha: 0.25),
                           ),
                         ),
-                        child: ListTile(
-                          dense: true,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
                           onTap: busy ? null : () => handleSelect(item),
-                          leading: Icon(
-                            isActive
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_unchecked,
-                            color: isActive ? Colors.teal : Colors.grey,
-                          ),
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  item.name.isNotEmpty
-                                      ? item.name
-                                      : item.commonName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isActive
+                                      ? Icons.radio_button_checked
+                                      : Icons.radio_button_unchecked,
+                                  color: isActive ? Colors.teal : Colors.grey,
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: item.isCustom
-                                      ? Colors.teal.withValues(alpha: 0.15)
-                                      : Colors.blueGrey.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  item.isCustom
-                                      ? tr('networkProxy.caBadgeCustom')
-                                      : tr('networkProxy.caBadgeDefault'),
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: item.isCustom
-                                        ? Colors.teal
-                                        : Colors.blueGrey,
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          Text(
+                                            item.name.isNotEmpty
+                                                ? item.name
+                                                : item.commonName,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 1,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: item.isCustom
+                                                  ? Colors.teal
+                                                      .withValues(alpha: 0.15)
+                                                  : Colors.blueGrey
+                                                      .withValues(alpha: 0.15),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              item.isCustom
+                                                  ? tr(
+                                                      'networkProxy.caBadgeCustom',
+                                                    )
+                                                  : tr(
+                                                      'networkProxy.caBadgeDefault',
+                                                    ),
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: item.isCustom
+                                                    ? Colors.teal
+                                                    : Colors.blueGrey,
+                                              ),
+                                            ),
+                                          ),
+                                          if (isActive)
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 1,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: Colors.teal,
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                tr(
+                                                  'networkProxy.caActiveBadge',
+                                                ),
+                                                style: const TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'CN: ${item.commonName}  |  ${item.notBefore} ~ ${item.notAfter}',
+                                        style: TextStyle(
+                                          fontFamily: AppFontFamily.mono,
+                                          fontSize: 11,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                              if (isActive) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1,
+                                if (!item.isDefault) ...[
+                                  IconButton(
+                                    tooltip: tr('networkProxy.caRenameTitle'),
+                                    icon: const Icon(Icons.edit, size: 17),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed:
+                                        busy ? null : () => handleRename(item),
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.teal,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    tr('networkProxy.caActiveBadge'),
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
+                                  IconButton(
+                                    tooltip: tr('networkProxy.delete'),
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 18,
+                                      color: Colors.red,
                                     ),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed:
+                                        busy ? null : () => handleDelete(item),
                                   ),
-                                ),
+                                ],
                               ],
-                            ],
-                          ),
-                          subtitle: Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              'CN: ${item.commonName}  |  ${item.notBefore} ~ ${item.notAfter}',
-                              style: TextStyle(
-                                fontFamily: AppFontFamily.mono,
-                                fontSize: 11,
-                              ),
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          trailing: item.isDefault
-                              ? null
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      tooltip: tr('networkProxy.caRenameTitle'),
-                                      icon: const Icon(Icons.edit, size: 17),
-                                      onPressed: busy
-                                          ? null
-                                          : () => handleRename(item),
-                                    ),
-                                    IconButton(
-                                      tooltip: tr('networkProxy.delete'),
-                                      icon: const Icon(
-                                        Icons.delete_outline,
-                                        size: 18,
-                                        color: Colors.red,
-                                      ),
-                                      onPressed: busy
-                                          ? null
-                                          : () => handleDelete(item),
-                                    ),
-                                  ],
-                                ),
                         ),
                       );
                     }),
@@ -849,6 +889,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               ),
             ],
           );
+            },
+          );
         },
       ),
     );
@@ -860,34 +902,50 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          return AlertDialog(
-            title: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
+          return LayoutBuilder(
+            builder: (ctx, viewport) {
+              final maxW = viewport.maxWidth.isFinite
+                  ? viewport.maxWidth
+                  : MediaQuery.sizeOf(ctx).width;
+              final maxH = viewport.maxHeight.isFinite
+                  ? viewport.maxHeight
+                  : MediaQuery.sizeOf(ctx).height;
+              final hInset = maxW < 520 ? 16.0 : 40.0;
+              final dialogW = (maxW - hInset * 2 - 48).clamp(240.0, 700.0);
+              final dialogH = (maxH - 200).clamp(180.0, 400.0);
+              return AlertDialog(
+                insetPadding: EdgeInsets.symmetric(
+                  horizontal: hInset,
+                  vertical: 20,
+                ),
+                title: Row(
                   children: [
                     const Icon(Icons.auto_fix_high, color: Colors.purple),
                     const SizedBox(width: 8),
-                    Text(tr('networkProxy.ruleManager')),
+                    Expanded(
+                      child: Text(
+                        tr('networkProxy.ruleManager'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        final newRule = await _showRuleEditDialog(null);
+                        if (newRule != null) {
+                          await _loadRules();
+                          setDialogState(() {});
+                          setState(() {});
+                        }
+                      },
+                      icon: const Icon(Icons.add, size: 16),
+                      label: Text(tr('networkProxy.addRule')),
+                    ),
                   ],
                 ),
-                ElevatedButton.icon(
-                  onPressed: () async {
-                    final newRule = await _showRuleEditDialog(null);
-                    if (newRule != null) {
-                      await _loadRules();
-                      setDialogState(() {});
-                      setState(() {});
-                    }
-                  },
-                  icon: const Icon(Icons.add, size: 16),
-                  label: Text(tr('networkProxy.addRule')),
-                ),
-              ],
-            ),
-            content: SizedBox(
-              width: 700,
-              height: 400,
+                content: SizedBox(
+                  width: dialogW,
+                  height: dialogH,
               child: _rules.isEmpty
                   ? Center(
                       child: Text(
@@ -910,79 +968,99 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                             : (isJsonPatch
                                 ? 'JSON PATCH (${rule.jsonPatches.length})'
                                 : 'REWRITE');
-                        return ListTile(
-                          leading: Icon(
-                            isMock
-                                ? Icons.reply_all
-                                : (isJsonPatch
-                                    ? Icons.tune
-                                    : Icons.find_replace),
-                            color: accentColor,
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 8,
                           ),
-                          title: Row(
+                          child: Row(
                             children: [
-                              Flexible(
-                                child: Text(
-                                  rule.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
+                              Icon(
+                                isMock
+                                    ? Icons.reply_all
+                                    : (isJsonPatch
+                                        ? Icons.tune
+                                        : Icons.find_replace),
+                                color: accentColor,
+                                size: 20,
                               ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: accentColor.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  badgeText,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: accentColor,
-                                  ),
-                                ),
-                              ),
-                              if (rule.method.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.blueGrey.withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    rule.method,
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          rule.name,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: accentColor.withValues(
+                                              alpha: 0.15,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            badgeText,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                              color: accentColor,
+                                            ),
+                                          ),
+                                        ),
+                                        if (rule.method.isNotEmpty)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.blueGrey.withValues(
+                                                alpha: 0.15,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              rule.method,
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                  ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      rule.urlPattern,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: AppFontFamily.mono,
+                                        fontSize: 11,
+                                        color: Theme.of(ctx).hintColor,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ],
-                          ),
-                          subtitle: Text(
-                            rule.urlPattern,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: AppFontFamily.mono,
-                              fontSize: 11,
-                            ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
+                              ),
                               Switch(
                                 value: rule.enabled,
                                 onChanged: (val) async {
@@ -995,6 +1073,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                               ),
                               IconButton(
                                 icon: const Icon(Icons.edit, size: 18),
+                                visualDensity: VisualDensity.compact,
                                 onPressed: () async {
                                   final edited =
                                       await _showRuleEditDialog(rule);
@@ -1011,6 +1090,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                   size: 18,
                                   color: AppSemanticColors.of(ctx).danger,
                                 ),
+                                visualDensity: VisualDensity.compact,
                                 onPressed: () async {
                                   await _api.deleteMockRule(rule.id);
                                   await _loadRules();
@@ -1030,6 +1110,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 child: const Text('Close'),
               ),
             ],
+          );
+            },
           );
         },
       ),
@@ -1475,7 +1557,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               ],
             ),
 
-          // Search / Filter Row
+          // Search / Filter Row (responsive wrap when window is narrow)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
@@ -1486,243 +1568,246 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 ),
               ),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 36,
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (val) =>
-                          setState(() => _searchFilter = val.trim()),
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        hintText: tr('networkProxy.filterHint'),
-                        contentPadding: EdgeInsets.zero,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        suffixIcon: _searchFilter.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear, size: 16),
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  setState(() => _searchFilter = '');
-                                },
-                              )
-                            : null,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final searchField = SizedBox(
+                  height: 36,
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (val) =>
+                        setState(() => _searchFilter = val.trim()),
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintText: tr('networkProxy.filterHint'),
+                      contentPadding: EdgeInsets.zero,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
                       ),
+                      suffixIcon: _searchFilter.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 16),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchFilter = '');
+                              },
+                            )
+                          : null,
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: Text(tr('networkProxy.hideTunnels')),
-                  selected: _hideTunnels,
-                  onSelected: (val) => setState(() => _hideTunnels = val),
-                  avatar: const Icon(
-                    Icons.visibility_off_outlined,
-                    size: 15,
-                    color: Colors.teal,
+                );
+                final filterChips = <Widget>[
+                  FilterChip(
+                    label: Text(tr('networkProxy.hideTunnels')),
+                    selected: _hideTunnels,
+                    onSelected: (val) => setState(() => _hideTunnels = val),
+                    avatar: const Icon(
+                      Icons.visibility_off_outlined,
+                      size: 15,
+                      color: Colors.teal,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: Text(tr('networkProxy.mockedBadge')),
-                  selected: _onlyMocked,
-                  onSelected: (val) => setState(() => _onlyMocked = val),
-                  avatar: const Icon(
-                    Icons.auto_fix_high,
-                    size: 15,
-                    color: Colors.purple,
+                  FilterChip(
+                    label: Text(tr('networkProxy.mockedBadge')),
+                    selected: _onlyMocked,
+                    onSelected: (val) => setState(() => _onlyMocked = val),
+                    avatar: const Icon(
+                      Icons.auto_fix_high,
+                      size: 15,
+                      color: Colors.purple,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  tr(
-                    'networkProxy.sessionsCount',
-                    {'count': '${filteredSessions.length}'},
+                  Text(
+                    tr(
+                      'networkProxy.sessionsCount',
+                      {'count': '${filteredSessions.length}'},
+                    ),
+                    style: TextStyle(fontSize: 12, color: theme.hintColor),
                   ),
-                  style: TextStyle(fontSize: 12, color: theme.hintColor),
-                ),
-              ],
+                ];
+
+                if (constraints.maxWidth >= 560) {
+                  return Row(
+                    children: [
+                      Expanded(child: searchField),
+                      const SizedBox(width: 8),
+                      filterChips[0],
+                      const SizedBox(width: 8),
+                      filterChips[1],
+                      const SizedBox(width: 12),
+                      filterChips[2],
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    searchField,
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: filterChips,
+                    ),
+                  ],
+                );
+              },
             ),
           ),
 
-          // Main Body: Split View (Resizable List on left, Inspector on right)
+          // Main Body: Responsive Split View (side-by-side on wide, stacked on narrow)
           Expanded(
-            child: Row(
-              children: [
-                // Session List
-                SizedBox(
-                  width: _listPaneWidth,
-                  child: filteredSessions.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.wifi_tethering,
-                                  size: 48,
-                                  color: theme.disabledColor,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final sessionListPane = filteredSessions.isEmpty
+                    ? Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.wifi_tethering,
+                                size: 48,
+                                color: theme.disabledColor,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                tr('networkProxy.noSessions'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: theme.hintColor,
                                 ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  tr('networkProxy.noSessions'),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: theme.hintColor,
-                                  ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                tr('networkProxy.noSessionsHint'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: theme.hintColor,
                                 ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  tr('networkProxy.noSessionsHint'),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: theme.hintColor,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                        )
-                      : ListView.separated(
-                          itemCount: filteredSessions.length,
-                          separatorBuilder: (_, __) =>
-                              const Divider(height: 1, indent: 8, endIndent: 8),
-                          itemBuilder: (ctx, i) {
-                            final session = filteredSessions[i];
-                            final isSelected =
-                                _selectedSession?.id == session.id;
-                            final uri = Uri.tryParse(session.url);
-                            final path = uri?.path.isNotEmpty == true
-                                ? uri!.path
-                                : session.url;
-                            final host = uri?.host ?? '';
+                        ),
+                      )
+                    : ListView.separated(
+                        itemCount: filteredSessions.length,
+                        separatorBuilder: (_, __) =>
+                            const Divider(height: 1, indent: 8, endIndent: 8),
+                        itemBuilder: (ctx, i) {
+                          final session = filteredSessions[i];
+                          final isSelected = _selectedSession?.id == session.id;
+                          final uri = Uri.tryParse(session.url);
+                          final path = uri?.path.isNotEmpty == true
+                              ? uri!.path
+                              : session.url;
+                          final host = uri?.host ?? '';
 
-                            return InkWell(
-                              onTap: () =>
-                                  setState(() => _selectedSession = session),
-                              child: Container(
-                                color: isSelected
-                                    ? theme.colorScheme.primary.withValues(alpha: 0.12)
-                                    : null,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        // Status badge
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 5,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: _getStatusColor(
-                                              session.statusCode,
-                                            ).withValues(alpha: 0.18),
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                          ),
-                                          child: Text(
-                                            session.statusCode > 0
-                                                ? '${session.statusCode}'
-                                                : '...',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                              color: _getStatusColor(
-                                                session.statusCode,
+                          return InkWell(
+                            onTap: () =>
+                                setState(() => _selectedSession = session),
+                            child: Container(
+                              color: isSelected
+                                  ? theme.colorScheme.primary
+                                      .withValues(alpha: 0.12)
+                                  : null,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 2,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: _getStatusColor(
+                                                  session.statusCode,
+                                                ).withValues(alpha: 0.18),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                session.statusCode > 0
+                                                    ? '${session.statusCode}'
+                                                    : '...',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: _getStatusColor(
+                                                    session.statusCode,
+                                                  ),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        // Method badge
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 5,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: _getMethodColor(
-                                              session.method,
-                                            ).withValues(alpha: 0.15),
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                          ),
-                                          child: Text(
-                                            session.method,
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                              color: _getMethodColor(
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: _getMethodColor(
+                                                  session.method,
+                                                ).withValues(alpha: 0.15),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
                                                 session.method,
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: _getMethodColor(
+                                                    session.method,
+                                                  ),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ),
-                                        if (session.isMocked) ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                              vertical: 1,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: Colors.purple.withValues(alpha: 0.2),
-                                              borderRadius:
-                                                  BorderRadius.circular(3),
-                                            ),
-                                            child: Text(
-                                              tr('networkProxy.mockedBadge'),
-                                              style: const TextStyle(
-                                                fontSize: 9,
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.purple,
+                                            if (session.isMocked)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 1,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.purple
+                                                      .withValues(alpha: 0.2),
+                                                  borderRadius:
+                                                      BorderRadius.circular(3),
+                                                ),
+                                                child: Text(
+                                                  tr('networkProxy.mockedBadge'),
+                                                  style: const TextStyle(
+                                                    fontSize: 9,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Colors.purple,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
-                                          ),
-                                        ],
-                                        const Spacer(),
-                                        Text(
-                                          '${session.durationMs}ms',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: theme.hintColor,
-                                          ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          _formatSize(session.responseSize),
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: theme.hintColor,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      path,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
                                       ),
-                                    ),
-                                    if (host.isNotEmpty)
+                                      const SizedBox(width: 6),
                                       Text(
-                                        host,
+                                        '${session.durationMs}ms · ${_formatSize(session.responseSize)}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -1730,49 +1815,39 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                           color: theme.hintColor,
                                         ),
                                       ),
-                                  ],
-                                ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    path,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (host.isNotEmpty)
+                                    Text(
+                                      host,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: theme.hintColor,
+                                      ),
+                                    ),
+                                ],
                               ),
-                            );
-                          },
-                        ),
-                ),
+                            ),
+                          );
+                        },
+                      );
 
-                // Draggable Vertical Splitter
-                MouseRegion(
-                  cursor: SystemMouseCursors.resizeColumn,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onHorizontalDragStart: (_) =>
-                        setState(() => _draggingSplit = true),
-                    onHorizontalDragEnd: (_) =>
-                        setState(() => _draggingSplit = false),
-                    onHorizontalDragUpdate: (details) {
-                      setState(() {
-                        _listPaneWidth = (_listPaneWidth + details.delta.dx)
-                            .clamp(280.0, 680.0);
-                      });
-                    },
-                    child: Container(
-                      width: 6,
-                      alignment: Alignment.center,
-                      color: _draggingSplit
-                          ? theme.colorScheme.primary.withValues(alpha: 0.15)
-                          : Colors.transparent,
-                      child: Container(
-                        width: _draggingSplit ? 2 : 1,
-                        color: _draggingSplit
-                            ? theme.colorScheme.primary
-                            : semantic.borderSubtle,
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Inspector Detail Panel
-                Expanded(
-                  child: _selectedSession == null
-                      ? Center(
+                final inspectorPane = _selectedSession == null
+                    ? Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -1784,6 +1859,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                               const SizedBox(height: AppSpacing.sm),
                               Text(
                                 tr('networkProxy.selectSessionHint'),
+                                textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: AppFontSize.body,
                                   color: theme.hintColor,
@@ -1791,10 +1867,87 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                               ),
                             ],
                           ),
-                        )
-                      : _buildInspector(context, _selectedSession!),
-                ),
-              ],
+                        ),
+                      )
+                    : _buildInspector(context, _selectedSession!);
+
+                // Narrow width: stack list above inspector so both get full width
+                if (constraints.maxWidth < 680) {
+                  // When available height is also tight (e.g. wrapped header on a
+                  // small window), scroll the stacked panes instead of crushing
+                  // the inspector below its header height.
+                  if (constraints.maxHeight < 440) {
+                    return SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          SizedBox(height: 150, child: sessionListPane),
+                          Divider(height: 1, color: semantic.borderSubtle),
+                          SizedBox(height: 460, child: inspectorPane),
+                        ],
+                      ),
+                    );
+                  }
+                  final listHeight =
+                      (constraints.maxHeight * 0.34).clamp(120.0, 240.0);
+                  return Column(
+                    children: [
+                      SizedBox(height: listHeight, child: sessionListPane),
+                      Divider(height: 1, color: semantic.borderSubtle),
+                      Expanded(child: inspectorPane),
+                    ],
+                  );
+                }
+
+                // Wide width: side-by-side split with clamped left pane so
+                // the inspector always retains >= 320px.
+                final maxListWidth =
+                    (constraints.maxWidth - 326.0).clamp(220.0, 680.0);
+                final minListWidth =
+                    maxListWidth < 260.0 ? maxListWidth : 260.0;
+                final effectiveListWidth =
+                    _listPaneWidth.clamp(minListWidth, maxListWidth);
+
+                return Row(
+                  children: [
+                    SizedBox(
+                      width: effectiveListWidth,
+                      child: sessionListPane,
+                    ),
+                    // Draggable Vertical Splitter
+                    MouseRegion(
+                      cursor: SystemMouseCursors.resizeColumn,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragStart: (_) =>
+                            setState(() => _draggingSplit = true),
+                        onHorizontalDragEnd: (_) =>
+                            setState(() => _draggingSplit = false),
+                        onHorizontalDragUpdate: (details) {
+                          setState(() {
+                            _listPaneWidth = (_listPaneWidth + details.delta.dx)
+                                .clamp(minListWidth, maxListWidth);
+                          });
+                        },
+                        child: Container(
+                          width: 6,
+                          alignment: Alignment.center,
+                          color: _draggingSplit
+                              ? theme.colorScheme.primary
+                                  .withValues(alpha: 0.15)
+                              : Colors.transparent,
+                          child: Container(
+                            width: _draggingSplit ? 2 : 1,
+                            color: _draggingSplit
+                                ? theme.colorScheme.primary
+                                : semantic.borderSubtle,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(child: inspectorPane),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -1807,207 +1960,238 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     final uri = Uri.tryParse(session.url);
     final statusColor = _getStatusColor(session.statusCode);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Inspector Header
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: semantic.surfaceElevated,
-            border: Border(
-              bottom: BorderSide(color: semantic.borderSubtle),
-            ),
-          ),
-          child: Column(
+    final inspectorHeader = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: semantic.surfaceElevated,
+        border: Border(
+          bottom: BorderSide(color: semantic.borderSubtle),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color:
-                          _getMethodColor(session.method).withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(AppRadius.xs),
-                    ),
-                    child: Text(
-                      session.method,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: AppFontSize.md,
-                        color: _getMethodColor(session.method),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: SelectableText(
-                      session.url,
-                      style: TextStyle(
-                        fontFamily: AppFontFamily.mono,
-                        fontFamilyFallback: AppFontFamily.monoFallback,
-                        fontSize: AppFontSize.body,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: tr('networkProxy.copy'),
-                    icon: const Icon(Icons.copy, size: 16),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: session.url));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(tr('networkProxy.copied'))),
-                      );
-                    },
-                  ),
-                  if (session.method.toUpperCase() != 'CONNECT')
-                    IconButton(
-                      tooltip: tr('networkProxy.copyCurl'),
-                      icon: const Icon(Icons.terminal, size: 16),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        Clipboard.setData(
-                          ClipboardData(text: _buildCurlCommand(session)),
-                        );
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(tr('networkProxy.curlCopied')),
-                          ),
-                        );
-                      },
-                    ),
-                  const SizedBox(width: 4),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.purple.shade600,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                    ),
-                    onPressed: () => _quickMockSession(session),
-                    icon: const Icon(Icons.auto_fix_high, size: 14),
-                    label: Text(
-                      tr('networkProxy.quickMock'),
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  StatusPill(
-                    label: session.statusCode > 0
-                        ? (session.statusText.isNotEmpty
-                            ? '${session.statusCode} ${session.statusText}'
-                            : '${session.statusCode}')
-                        : 'Pending',
-                    color: statusColor,
-                    showDot: true,
-                  ),
-                  _buildMetaChip(
-                    context,
-                    icon: Icons.timer_outlined,
-                    label: '${session.durationMs} ms',
-                  ),
-                  _buildMetaChip(
-                    context,
-                    icon: Icons.download_outlined,
-                    label: _formatSize(session.responseSize),
-                  ),
-                  if (session.requestSize > 0)
-                    _buildMetaChip(
-                      context,
-                      icon: Icons.upload_outlined,
-                      label: _formatSize(session.requestSize),
-                    ),
-                  if (session.clientIp.isNotEmpty)
-                    _buildMetaChip(
-                      context,
-                      icon: Icons.devices_outlined,
-                      label: session.clientIp,
-                    ),
-                ],
-              ),
-              if (session.isMocked) ...[
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.purple.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(
-                      color: Colors.purple.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.verified,
-                        size: 14,
-                        color: Colors.purple,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Matched Mock Rule: ${session.matchedRule}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.purple,
-                        ),
-                      ),
-                    ],
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color:
+                      _getMethodColor(session.method).withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(AppRadius.xs),
+                ),
+                child: Text(
+                  session.method,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: AppFontSize.md,
+                    color: _getMethodColor(session.method),
                   ),
                 ),
-              ],
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SelectableText(
+                  session.url,
+                  style: TextStyle(
+                    fontFamily: AppFontFamily.mono,
+                    fontFamilyFallback: AppFontFamily.monoFallback,
+                    fontSize: AppFontSize.body,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ],
           ),
-        ),
-
-        // Navigation Tabs for Detail
-        Container(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: theme.dividerColor.withValues(alpha: 0.3),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              StatusPill(
+                label: session.statusCode > 0
+                    ? (session.statusText.isNotEmpty
+                        ? '${session.statusCode} ${session.statusText}'
+                        : '${session.statusCode}')
+                    : 'Pending',
+                color: statusColor,
+                showDot: true,
+              ),
+              _buildMetaChip(
+                context,
+                icon: Icons.timer_outlined,
+                label: '${session.durationMs} ms',
+              ),
+              _buildMetaChip(
+                context,
+                icon: Icons.download_outlined,
+                label: _formatSize(session.responseSize),
+              ),
+              if (session.requestSize > 0)
+                _buildMetaChip(
+                  context,
+                  icon: Icons.upload_outlined,
+                  label: _formatSize(session.requestSize),
+                ),
+              if (session.clientIp.isNotEmpty)
+                _buildMetaChip(
+                  context,
+                  icon: Icons.devices_outlined,
+                  label: session.clientIp,
+                ),
+              IconButton(
+                tooltip: tr('networkProxy.copy'),
+                icon: const Icon(Icons.copy, size: 15),
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.all(4),
+                constraints:
+                    const BoxConstraints(minWidth: 28, minHeight: 28),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: session.url));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(tr('networkProxy.copied'))),
+                  );
+                },
+              ),
+              if (session.method.toUpperCase() != 'CONNECT')
+                IconButton(
+                  tooltip: tr('networkProxy.copyCurl'),
+                  icon: const Icon(Icons.terminal, size: 15),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(4),
+                  constraints:
+                      const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: _buildCurlCommand(session)),
+                    );
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(tr('networkProxy.curlCopied')),
+                      ),
+                    );
+                  },
+                ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.purple.shade600,
+                  foregroundColor: Colors.white,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                ),
+                onPressed: () => _quickMockSession(session),
+                icon: const Icon(Icons.auto_fix_high, size: 14),
+                label: Text(
+                  tr('networkProxy.quickMock'),
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+          if (session.isMocked) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.purple.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: Colors.purple.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.verified,
+                    size: 14,
+                    color: Colors.purple,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Matched Mock Rule: ${session.matchedRule}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.purple,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          child: Row(
-            children: [
-              _buildTabButton(0, tr('networkProxy.response')),
-              _buildTabButton(1, tr('networkProxy.request')),
-              _buildTabButton(2, tr('networkProxy.overview')),
-            ],
-          ),
-        ),
+          ],
+        ],
+      ),
+    );
 
-        // Tab Content
-        Expanded(
-          child: IndexedStack(
-            index: _inspectorTab,
-            children: [
-              _buildResponseTab(session),
-              _buildRequestTab(session, uri),
-              _buildOverviewTab(session),
-            ],
+    final inspectorTabs = Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: theme.dividerColor.withValues(alpha: 0.3),
           ),
         ),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _buildTabButton(0, tr('networkProxy.response')),
+            _buildTabButton(1, tr('networkProxy.request')),
+            _buildTabButton(2, tr('networkProxy.overview')),
+          ],
+        ),
+      ),
+    );
+
+    final tabContent = IndexedStack(
+      index: _inspectorTab,
+      children: [
+        _buildResponseTab(session),
+        _buildRequestTab(session, uri),
+        _buildOverviewTab(session),
       ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < 420) {
+          return SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                inspectorHeader,
+                inspectorTabs,
+                SizedBox(height: 340, child: tabContent),
+              ],
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            inspectorHeader,
+            inspectorTabs,
+            Expanded(child: tabContent),
+          ],
+        );
+      },
     );
   }
 
@@ -2074,33 +2258,54 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   Widget _buildResponseTab(ProxySession session) {
     final contentType =
         _findHeaderIgnoreCase(session.responseHeaders, 'content-type');
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (session.responseHeaders.isNotEmpty) ...[
-            _buildCollapsibleKeyValueSection(
-              key: ValueKey('resp_headers_${session.id}'),
-              title:
-                  '${tr('networkProxy.headers')} (${session.responseHeaders.length})',
-              entries: session.responseHeaders,
-              initiallyExpanded: false,
-              maxExpandedHeight: 200,
+    final headersSection = session.responseHeaders.isNotEmpty
+        ? _buildCollapsibleKeyValueSection(
+            key: ValueKey('resp_headers_${session.id}'),
+            title:
+                '${tr('networkProxy.headers')} (${session.responseHeaders.length})',
+            entries: session.responseHeaders,
+            initiallyExpanded: false,
+            maxExpandedHeight: 200,
+          )
+        : null;
+    final bodyViewer = JsonBodyViewer(
+      sessionKey: session.id,
+      rawBody: session.responseBody,
+      contentType: contentType,
+      title: tr('networkProxy.body'),
+      onMockField: (node) => _quickMockField(session, node),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < 300) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (headersSection != null) ...[
+                  headersSection,
+                  const SizedBox(height: 10),
+                ],
+                SizedBox(height: 260, child: bodyViewer),
+              ],
             ),
-            const SizedBox(height: 10),
-          ],
-          Expanded(
-            child: JsonBodyViewer(
-              sessionKey: session.id,
-              rawBody: session.responseBody,
-              contentType: contentType,
-              title: tr('networkProxy.body'),
-              onMockField: (node) => _quickMockField(session, node),
-            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (headersSection != null) ...[
+                headersSection,
+                const SizedBox(height: 10),
+              ],
+              Expanded(child: bodyViewer),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -2138,42 +2343,71 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (queryParams.isNotEmpty) ...[
-            _buildCollapsibleKeyValueSection(
-              key: ValueKey('req_query_${session.id}'),
-              title: '${tr('networkProxy.query')} (${queryParams.length})',
-              entries: queryParams,
-              initiallyExpanded: false,
-              maxExpandedHeight: 160,
+    final querySection = queryParams.isNotEmpty
+        ? _buildCollapsibleKeyValueSection(
+            key: ValueKey('req_query_${session.id}'),
+            title: '${tr('networkProxy.query')} (${queryParams.length})',
+            entries: queryParams,
+            initiallyExpanded: false,
+            maxExpandedHeight: 160,
+          )
+        : null;
+    final headersSection = session.requestHeaders.isNotEmpty
+        ? _buildCollapsibleKeyValueSection(
+            key: ValueKey('req_headers_${session.id}'),
+            title:
+                '${tr('networkProxy.headers')} (${session.requestHeaders.length})',
+            entries: session.requestHeaders,
+            initiallyExpanded: false,
+            maxExpandedHeight: 180,
+          )
+        : null;
+    final bodyViewer = JsonBodyViewer(
+      sessionKey: session.id,
+      rawBody: session.requestBody,
+      contentType: contentType,
+      title: tr('networkProxy.body'),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < 340) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (querySection != null) ...[
+                  querySection,
+                  const SizedBox(height: 8),
+                ],
+                if (headersSection != null) ...[
+                  headersSection,
+                  const SizedBox(height: 10),
+                ],
+                SizedBox(height: 260, child: bodyViewer),
+              ],
             ),
-            const SizedBox(height: 8),
-          ],
-          if (session.requestHeaders.isNotEmpty) ...[
-            _buildCollapsibleKeyValueSection(
-              key: ValueKey('req_headers_${session.id}'),
-              title:
-                  '${tr('networkProxy.headers')} (${session.requestHeaders.length})',
-              entries: session.requestHeaders,
-              initiallyExpanded: false,
-              maxExpandedHeight: 180,
-            ),
-            const SizedBox(height: 10),
-          ],
-          Expanded(
-            child: JsonBodyViewer(
-              sessionKey: session.id,
-              rawBody: session.requestBody,
-              contentType: contentType,
-              title: tr('networkProxy.body'),
-            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (querySection != null) ...[
+                querySection,
+                const SizedBox(height: 8),
+              ],
+              if (headersSection != null) ...[
+                headersSection,
+                const SizedBox(height: 10),
+              ],
+              Expanded(child: bodyViewer),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 

@@ -798,15 +798,11 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
         ? widget.rawBody
         : _prettyJsonText!;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final toolbar = Wrap(
+      spacing: AppSpacing.sm,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        // Compact Body Toolbar
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
             if (widget.title != null)
               Text(
                 widget.title!,
@@ -1002,40 +998,59 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
                 ),
             ],
 
-            Tooltip(
-              message: tr('networkProxy.copy'),
-              child: IconButton(
-                key: const ValueKey('json_body_copy'),
-                icon: const Icon(Icons.copy, size: 15),
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.all(4),
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                onPressed: () => _copyToClipboard(copyPayload),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-
-        // Body Content Area
-        Expanded(
-          child: Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-              border: Border.all(color: semantic.borderSubtle),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: _buildBodyContent(
-              context,
-              theme: theme,
-              semantic: semantic,
-              flatResult: flatResult,
-            ),
+        Tooltip(
+          message: tr('networkProxy.copy'),
+          child: IconButton(
+            key: const ValueKey('json_body_copy'),
+            icon: const Icon(Icons.copy, size: 15),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            onPressed: () => _copyToClipboard(copyPayload),
           ),
         ),
       ],
+    );
+
+    final bodyContainer = Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: semantic.borderSubtle),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: _buildBodyContent(
+        context,
+        theme: theme,
+        semantic: semantic,
+        flatResult: flatResult,
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < 160) {
+          return SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                toolbar,
+                const SizedBox(height: 6),
+                SizedBox(height: 140, child: bodyContainer),
+              ],
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            toolbar,
+            const SizedBox(height: 6),
+            Expanded(child: bodyContainer),
+          ],
+        );
+      },
     );
   }
 
@@ -1140,8 +1155,8 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 160,
+                  Expanded(
+                    flex: 2,
                     child: SelectableText(
                       entry.key,
                       style: TextStyle(
@@ -1155,6 +1170,7 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
+                    flex: 3,
                     child: SelectableText(
                       entry.value,
                       style: TextStyle(
@@ -1555,13 +1571,13 @@ class _JsonTreeRowWidgetState extends State<_JsonTreeRowWidget> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Vertical indent guides
-            for (var level = 0; level < node.depth; level++)
+            // Vertical indent guides (cap visual depth so deep JSON stays readable in narrow panes)
+            for (var level = 0; level < node.depth.clamp(0, 8); level++)
               Container(
-                width: 16,
+                width: 14,
                 height: 20,
                 alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.only(left: 7),
+                padding: const EdgeInsets.only(left: 6),
                 child: Container(
                   width: 1,
                   height: 20,

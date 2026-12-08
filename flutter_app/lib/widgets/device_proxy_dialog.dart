@@ -514,51 +514,66 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
         ? '${widget.selectedIp}:${widget.port}'
         : '-';
 
-    return AlertDialog(
-      title: Row(
-        children: [
-          Icon(Icons.phonelink_setup, color: semantic.info, size: 22),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    tr('networkProxy.deviceProxyDialogTitle'),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (targets.isNotEmpty) ...[
-                  const SizedBox(width: AppSpacing.sm),
-                  _buildStatusPill(
-                    label: tr(
-                      'networkProxy.deviceProxyActiveSummary',
-                      {'active': '$activeCount', 'total': '${targets.length}'},
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final maxW = viewport.maxWidth.isFinite
+            ? viewport.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final hInset = maxW < 520 ? 16.0 : 40.0;
+        final dialogW = (maxW - hInset * 2 - 48).clamp(240.0, 580.0);
+
+        return AlertDialog(
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: hInset,
+            vertical: 20,
+          ),
+          title: Row(
+            children: [
+              Icon(Icons.phonelink_setup, color: semantic.info, size: 22),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        tr('networkProxy.deviceProxyDialogTitle'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    color: activeCount > 0
-                        ? semantic.success
-                        : theme.colorScheme.onSurfaceVariant,
-                    showDot: activeCount > 0,
-                  ),
-                ],
-              ],
-            ),
+                    if (targets.isNotEmpty) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      _buildStatusPill(
+                        label: tr(
+                          'networkProxy.deviceProxyActiveSummary',
+                          {
+                            'active': '$activeCount',
+                            'total': '${targets.length}',
+                          },
+                        ),
+                        color: activeCount > 0
+                            ? semantic.success
+                            : theme.colorScheme.onSurfaceVariant,
+                        showDot: activeCount > 0,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: tr('networkProxy.refresh'),
+                onPressed: _refreshing ? null : _refreshAll,
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: tr('networkProxy.refresh'),
-            onPressed: _refreshing ? null : _refreshAll,
-            icon: _refreshing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh, size: 18),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 580,
+          content: SizedBox(
+            width: dialogW,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -713,6 +728,8 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
           child: Text(tr('networkProxy.close')),
         ),
       ],
+    );
+      },
     );
   }
 

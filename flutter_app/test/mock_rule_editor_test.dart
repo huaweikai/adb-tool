@@ -378,5 +378,78 @@ void main() {
       expect(body['items'][0]['price'], 1);
       expect(body['items'][1]['price'], 199);
     });
+
+    testWidgets('dialogs render cleanly at narrow 460x560 window without overflow',
+        (tester) async {
+      setLang('en');
+      await tester.binding.setSurfaceSize(const Size(460, 560));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Column(
+                children: [
+                  ElevatedButton(
+                    onPressed: () {
+                      showMockRuleEditDialog(
+                        ctx,
+                        initial: const MockRule(
+                          id: 'r_narrow',
+                          name: 'Narrow Patch Rule',
+                          urlPattern: '/v1/shop',
+                          method: 'GET',
+                          action: 'json_patch',
+                          jsonPatches: [
+                            JsonPatchOp(
+                              path: r'$.items[*].price',
+                              op: 'set',
+                              value: '0',
+                              valueType: 'number',
+                            ),
+                          ],
+                        ),
+                        onSave: (rule) async => rule,
+                      );
+                    },
+                    child: const Text('Open Narrow Patch'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () {
+                      final tree = parseJsonTree(
+                        jsonDecode(sampleSession.respBody),
+                      );
+                      final priceNode = tree.root.children
+                          .firstWhere((c) => c.keyLabel == 'items')
+                          .children[0]
+                          .children
+                          .firstWhere((c) => c.keyLabel == 'price');
+                      showQuickFieldMockDialog(
+                        ctx,
+                        session: sampleSession,
+                        node: priceNode,
+                        existingRules: const [],
+                      );
+                    },
+                    child: const Text('Open Narrow Quick'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Narrow Patch'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Narrow Quick'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 }
