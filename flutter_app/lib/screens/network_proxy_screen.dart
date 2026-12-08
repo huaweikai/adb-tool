@@ -10,11 +10,11 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../design/design_tokens.dart';
 import '../i18n.dart';
-import '../models/device.dart';
 import '../models/mock_rule.dart';
 import '../models/proxy_session.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
+import '../widgets/device_proxy_dialog.dart';
 import '../widgets/page_header_bar.dart';
 
 class NetworkProxyScreen extends StatefulWidget {
@@ -41,7 +41,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _draggingSplit = false;
 
   List<MockRule> _rules = [];
-  String _currentDeviceProxy = '';
+  Map<String, String> _deviceProxies = {};
+  Set<String> _knownAndroidSerials = {};
+  int _proxyCheckGeneration = 0;
   String? _selectedIp;
   ProxyCaInfo? _activeCaInfo;
 
@@ -69,11 +71,14 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   @override
   void initState() {
     super.initState();
+    _knownAndroidSerials = collectOnlineAndroidProxyTargets(
+      context.read<DeviceProvider>(),
+    ).map((t) => t.stableSerial).toSet();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshStatus();
       _loadRules();
       _loadSessions();
-      _checkDeviceProxy();
+      _checkAllDeviceProxies();
       _loadActiveCaInfo();
     });
 
@@ -108,6 +113,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _isScreenActive()) {
           _refreshStatus(silent: true);
+          _checkAllDeviceProxies();
         }
       });
     }
@@ -123,25 +129,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     _portCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
-  }
-
-  Device? _getActiveAndroidDevice() {
-    if (!mounted) return null;
-    final provider = context.read<DeviceProvider>();
-    final devices = provider.devices;
-    final activeSerial = provider.activeSerial;
-    if (activeSerial != null) {
-      final match = devices
-          .where((d) =>
-              d.matchesIdentity(activeSerial) &&
-              d.isOnline &&
-              d.platform == 'android')
-          .firstOrNull;
-      if (match != null) return match;
-    }
-    return devices
-        .where((d) => d.isOnline && d.platform == 'android')
-        .firstOrNull;
   }
 
   Uri _buildProxyWsUri() {
@@ -261,16 +248,63 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } catch (_) {}
   }
 
-  Future<void> _checkDeviceProxy() async {
-    final device = _getActiveAndroidDevice();
-    if (device == null) {
-      if (mounted) setState(() => _currentDeviceProxy = '');
+  Future<void> _checkAllDeviceProxies() async {
+    if (!mounted) return;
+    final targets = collectOnlineAndroidProxyTargets(
+      context.read<DeviceProvider>(),
+    );
+    final gen = ++_proxyCheckGeneration;
+    if (targets.isEmpty) {
+      if (_deviceProxies.isNotEmpty) {
+        setState(() => _deviceProxies = {});
+      }
       return;
     }
-    try {
-      final proxy = await _api.getAdbProxyStatus(device.serial);
-      if (mounted) setState(() => _currentDeviceProxy = proxy.trim());
-    } catch (_) {}
+
+    final next = <String, String>{};
+    await Future.wait(
+      targets.map((target) async {
+        try {
+          final proxy = (await _api.getAdbProxyStatus(target.stableSerial)).trim();
+          next[target.stableSerial] = isAdbProxyActive(proxy) ? proxy : '';
+        } catch (_) {
+          final prev = _deviceProxies[target.stableSerial];
+          if (prev != null) {
+            next[target.stableSerial] = prev;
+          }
+        }
+      }),
+    );
+
+    if (!mounted || gen != _proxyCheckGeneration) return;
+    setState(() {
+      _deviceProxies = next;
+    });
+  }
+
+  Future<void> _openDeviceProxyDialog() async {
+    final ips = _status?.ips ?? [];
+    final port = _status?.port ?? 8899;
+    final selectedIp =
+        (_selectedIp != null && ips.contains(_selectedIp))
+            ? _selectedIp!
+            : (ips.isNotEmpty ? ips.first : '');
+    final running = _status?.running ?? false;
+
+    await showDeviceProxyDialog(
+      context,
+      running: running,
+      port: port,
+      selectedIp: selectedIp,
+      lanIps: ips,
+      initialProxies: _deviceProxies,
+      onProxiesChanged: (updated) {
+        if (!mounted) return;
+        setState(() {
+          _deviceProxies = Map<String, String>.from(updated);
+        });
+      },
+    );
   }
 
   Future<void> _toggleProxy() async {
@@ -310,89 +344,6 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       }
     } finally {
       if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _setDeviceProxy() async {
-    final device = _getActiveAndroidDevice();
-    if (device == null) return;
-
-    final ips = _status?.ips ?? [];
-    final port = _status?.port ?? 8899;
-    final selectedIp =
-        (_selectedIp != null && ips.contains(_selectedIp))
-            ? _selectedIp!
-            : (ips.isNotEmpty ? ips.first : '');
-    final isUsbDevice = !device.serial.contains(':');
-
-    try {
-      String effectiveProxy;
-      if (isUsbDevice) {
-        try {
-          await _api.setAdbProxy(
-            device.serial,
-            '127.0.0.1',
-            port,
-            useReverse: true,
-          );
-          effectiveProxy = '127.0.0.1:$port (USB reverse)';
-        } catch (_) {
-          if (selectedIp.isEmpty) rethrow;
-          await _api.setAdbProxy(device.serial, selectedIp, port);
-          effectiveProxy = '$selectedIp:$port';
-        }
-      } else {
-        if (selectedIp.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No local LAN IP detected')),
-          );
-          return;
-        }
-        await _api.setAdbProxy(device.serial, selectedIp, port);
-        effectiveProxy = '$selectedIp:$port';
-      }
-
-      await _checkDeviceProxy();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              tr('networkProxy.deviceProxySuccess', {'proxy': effectiveProxy}),
-            ),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: $e'),
-              backgroundColor: AppSemanticColors.of(context).danger),
-        );
-      }
-    }
-  }
-
-  Future<void> _clearDeviceProxy() async {
-    final device = _getActiveAndroidDevice();
-    if (device == null) return;
-
-    try {
-      await _api.clearAdbProxy(device.serial);
-      await _checkDeviceProxy();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr('networkProxy.deviceProxyCleared'))),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: $e'),
-              backgroundColor: AppSemanticColors.of(context).danger),
-        );
-      }
     }
   }
 
@@ -1456,13 +1407,103 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  Widget _buildDeviceProxyButton(
+    BuildContext context, {
+    required List<AndroidProxyTarget> androidTargets,
+    required int port,
+    required List<String> ips,
+    required AppSemanticColors semantic,
+  }) {
+    final activeTargets = androidTargets
+        .where((t) => isAdbProxyActive(_deviceProxies[t.stableSerial]))
+        .toList();
+
+    final hasAnyActive = activeTargets.isNotEmpty;
+    final hasMismatch = activeTargets.any(
+      (t) => !doesProxyMatchServer(
+        _deviceProxies[t.stableSerial],
+        port: port,
+        lanIps: ips,
+      ),
+    );
+    final accentColor = hasMismatch ? semantic.warning : semantic.success;
+
+    final String tooltip;
+    if (activeTargets.isNotEmpty) {
+      tooltip = activeTargets
+          .map((t) => '${t.displayName}: ${_deviceProxies[t.stableSerial]}')
+          .join('\n');
+    } else if (androidTargets.isEmpty) {
+      tooltip = tr('networkProxy.noAndroidDevices');
+    } else {
+      tooltip = tr(
+        'networkProxy.deviceProxyTooltipNone',
+        {'count': '${androidTargets.length}'},
+      );
+    }
+
+    final Widget labelWidget;
+    if (activeTargets.isEmpty) {
+      labelWidget = Text(tr('networkProxy.deviceProxyBtn'));
+    } else if (activeTargets.length == 1) {
+      labelWidget = ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 190),
+        child: Text(
+          '${tr('networkProxy.deviceProxyBtn')}: ${activeTargets.first.displayName}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+    } else {
+      labelWidget = Text(
+        tr(
+          'networkProxy.deviceProxyActiveCount',
+          {'count': '${activeTargets.length}'},
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: tooltip,
+      child: OutlinedButton.icon(
+        key: const ValueKey('network_proxy_device_proxy_btn'),
+        onPressed: _openDeviceProxyDialog,
+        style: hasAnyActive
+            ? OutlinedButton.styleFrom(
+                side: BorderSide(color: accentColor.withValues(alpha: 0.7)),
+                foregroundColor: accentColor,
+              )
+            : null,
+        icon: Icon(
+          hasAnyActive ? Icons.link : Icons.phonelink_setup,
+          size: 16,
+        ),
+        label: labelWidget,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final running = _status?.running ?? false;
     final port = _status?.port ?? 8899;
     final ips = _status?.ips ?? [];
-    final activeDevice = _getActiveAndroidDevice();
+    final deviceProvider = context.watch<DeviceProvider>();
+    final androidTargets = collectOnlineAndroidProxyTargets(deviceProvider);
+    final currentSerials = androidTargets.map((t) => t.stableSerial).toSet();
+    if (currentSerials.length != _knownAndroidSerials.length ||
+        !currentSerials.containsAll(_knownAndroidSerials)) {
+      _knownAndroidSerials = currentSerials;
+      _deviceProxies.removeWhere((serial, _) => !currentSerials.contains(serial));
+      if (_isScreenActive()) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _isScreenActive()) {
+            _checkAllDeviceProxies();
+          }
+        });
+      }
+    }
 
     final filteredSessions = _sessions.where((s) {
       if (_onlyMocked && !s.isMocked) return false;
@@ -1603,22 +1644,14 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       );
                     },
                   ),
-                // ADB One-Click Proxy (for connected Android devices)
-                if (activeDevice != null) ...[
-                  if (_currentDeviceProxy.isNotEmpty &&
-                      _currentDeviceProxy != ':0')
-                    OutlinedButton.icon(
-                      onPressed: _clearDeviceProxy,
-                      icon: const Icon(Icons.link_off, size: 16, color: Colors.orange),
-                      label: Text(tr('networkProxy.adbProxyClear')),
-                    )
-                  else
-                    ElevatedButton.icon(
-                      onPressed: running ? _setDeviceProxy : null,
-                      icon: const Icon(Icons.link, size: 16),
-                      label: Text(tr('networkProxy.adbProxySet')),
-                    ),
-                ],
+                // Device Proxy selector (supports multiple Android devices)
+                _buildDeviceProxyButton(
+                  context,
+                  androidTargets: androidTargets,
+                  port: port,
+                  ips: ips,
+                  semantic: semantic,
+                ),
                 // Mock Rules button
                 OutlinedButton.icon(
                   onPressed: _openRulesManager,
