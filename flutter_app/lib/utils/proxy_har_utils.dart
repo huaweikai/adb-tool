@@ -115,7 +115,7 @@ String buildBugSummaryMarkdown(
 /// Chrome DevTools, Charles, Proxyman, and this tool's HAR importer.
 String exportSessionsToHarJson(
   List<ProxySession> sessions, {
-  String creatorVersion = '1.4',
+  String creatorVersion = '1.5.0',
 }) {
   final entries = <Map<String, dynamic>>[];
 

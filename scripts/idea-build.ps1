@@ -2,7 +2,7 @@ param(
   [ValidateSet('Debug', 'Release')][string]$Mode = 'Release',
   [ValidateSet('Windows')][string]$Platform = 'Windows',
   [ValidateSet('amd64', 'arm64')][string]$GoArch = 'amd64',
-  [string]$ProductVersion = '1.4.0'
+  [string]$ProductVersion = '1.5.0'
 )
 
 $ErrorActionPreference = 'Stop'
