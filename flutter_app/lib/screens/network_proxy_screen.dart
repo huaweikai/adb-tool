@@ -262,6 +262,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   Future<void> _openThrottleDialog(
     List<AndroidProxyTarget> androidTargets,
     List<ClientSourceOption> clientSourceOptions,
+    Map<String, String> wifiIpLabels,
   ) async {
     if (_throttleBusy) return;
     final seen = <String>{};
@@ -282,6 +283,17 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         }
       }
     }
+    for (final entry in wifiIpLabels.entries) {
+      final ipId = 'ip:${entry.key}';
+      if (seen.add(ipId)) {
+        targets.add(
+          ThrottleClientTargetOption(
+            id: ipId,
+            label: '${entry.value} (${entry.key})',
+          ),
+        );
+      }
+    }
     if (seen.add('local')) {
       targets.add(
         ThrottleClientTargetOption(
@@ -298,6 +310,33 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     );
     if (result == null || !mounted) return;
     await _saveThrottleProfile(result);
+  }
+
+  String _resolveThrottleClientLabel(
+    String clientId, {
+    required List<ClientSourceOption> clientSourceOptions,
+    required List<AndroidProxyTarget> androidTargets,
+    required Map<String, String> wifiIpLabels,
+    required String localLabel,
+    required String replayLabel,
+  }) {
+    for (final opt in clientSourceOptions) {
+      if (opt.id == clientId) return opt.label;
+    }
+    if (clientId.startsWith('usb:')) {
+      final serial = clientId.substring(4);
+      for (final d in androidTargets) {
+        if (d.preferredAdbSerial == serial || d.stableSerial == serial) {
+          return d.displayName;
+        }
+      }
+    }
+    return formatClientFilterFallbackLabel(
+      clientId,
+      wifiIpLabels: wifiIpLabels,
+      localLabel: localLabel,
+      replayLabel: replayLabel,
+    );
   }
 
   Future<void> _saveThrottleProfile(ProxyThrottleProfile profile) async {
@@ -2982,6 +3021,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                           : () => _openThrottleDialog(
                                 androidTargets,
                                 clientSourceOptions,
+                                wifiIpLabels,
                               ),
                       style: throttleOn
                           ? OutlinedButton.styleFrom(
@@ -3569,8 +3609,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 if (compact.isNotEmpty) summaryParts.add(compact);
                 if (_throttle.targetClientId.isNotEmpty) {
                   summaryParts.add(
-                    formatClientFilterFallbackLabel(
+                    _resolveThrottleClientLabel(
                       _throttle.targetClientId,
+                      clientSourceOptions: clientSourceOptions,
+                      androidTargets: androidTargets,
                       wifiIpLabels: wifiIpLabels,
                       localLabel: localLabel,
                       replayLabel: replayLabel,
@@ -3857,6 +3899,28 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                                     fontSize: 9,
                                                     fontWeight: FontWeight.bold,
                                                     color: Colors.purple,
+                                                  ),
+                                                ),
+                                              ),
+                                            if (session.isThrottled)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 1,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: semantic.warning
+                                                      .withValues(alpha: 0.2),
+                                                  borderRadius:
+                                                      BorderRadius.circular(3),
+                                                ),
+                                                child: Text(
+                                                  tr('networkProxy.throttledBadge'),
+                                                  style: TextStyle(
+                                                    fontSize: 9,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: semantic.warning,
                                                   ),
                                                 ),
                                               ),
@@ -4323,6 +4387,48 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 ],
               ),
             ),
+          ] else if (session.isThrottled &&
+              (session.matchedRule?.isNotEmpty ?? false)) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: AppSemanticColors.of(context)
+                    .warning
+                    .withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: AppSemanticColors.of(context)
+                      .warning
+                      .withValues(alpha: 0.35),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.network_check,
+                    size: 14,
+                    color: AppSemanticColors.of(context).warning,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      session.matchedRule!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: AppSemanticColors.of(context).warning,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ],
       ),
@@ -4692,8 +4798,11 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         'Start Time',
         DateTime.fromMillisecondsSinceEpoch(session.startTime).toLocal().toString(),
       ),
-      if (session.isMocked && session.matchedRule != null)
-        MapEntry('Mock Rule', session.matchedRule!),
+      if (session.matchedRule != null && session.matchedRule!.isNotEmpty)
+        MapEntry(
+          session.isMocked ? 'Mock Rule' : 'Throttle',
+          session.matchedRule!,
+        ),
     ];
 
     return ListView.separated(

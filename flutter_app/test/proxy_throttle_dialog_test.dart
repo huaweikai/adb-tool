@@ -1,4 +1,5 @@
 import 'package:adb_tool/i18n.dart';
+import 'package:adb_tool/models/proxy_session.dart';
 import 'package:adb_tool/models/proxy_throttle.dart';
 import 'package:adb_tool/widgets/proxy_throttle_dialog.dart';
 import 'package:flutter/material.dart';
@@ -151,6 +152,161 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'auto-selects 3G when enabling from blank, blocks empty enabled submit, and supports Turn Off',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 760);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        ProxyThrottleProfile? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () async {
+                    result = await showProxyThrottleDialog(
+                      ctx,
+                      initialProfile: const ProxyThrottleProfile(),
+                      clientTargets: const [],
+                    );
+                  },
+                  child: const Text('OpenBlank'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('OpenBlank'));
+        await tester.pumpAndSettle();
+
+        // Turning switch ON from blank auto-selects 3G preset
+        await tester.tap(
+          find.byKey(const ValueKey('proxy_throttle_enable_switch')),
+        );
+        await tester.pumpAndSettle();
+
+        // Zeroing all parameters while enabled should show validation error
+        await tester.enterText(
+          find.byKey(const ValueKey('throttle_min_delay_field')),
+          '0',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('throttle_max_delay_field')),
+          '0',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('throttle_down_kbps_field')),
+          '0',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('throttle_up_kbps_field')),
+          '0',
+        );
+        await tester.tap(find.byKey(const ValueKey('proxy_throttle_apply_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(tr('networkProxy.throttleEmptyConfig')),
+          findsOneWidget,
+        );
+        expect(result, isNull);
+
+        // Selecting 3G again submits cleanly
+        await tester.tap(find.byKey(const ValueKey('throttle_preset_3g')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('proxy_throttle_apply_btn')));
+        await tester.pumpAndSettle();
+        expect(result, isNotNull);
+        expect(result!.enabled, isTrue);
+        expect(result!.preset, '3g');
+
+        // Reopen with enabled profile + unknown saved clientId -> Turn Off disables
+        ProxyThrottleProfile? disabledResult;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () async {
+                    disabledResult = await showProxyThrottleDialog(
+                      ctx,
+                      initialProfile: ProxyThrottleProfile.forPreset(
+                        'elevator',
+                        targetClientId: 'usb:DISCONNECTED_SER',
+                      ),
+                      clientTargets: const [],
+                    );
+                  },
+                  child: const Text('OpenActive'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('OpenActive'));
+        await tester.pumpAndSettle();
+        expect(find.text('usb:DISCONNECTED_SER'), findsOneWidget);
+
+        await tester.tap(find.text(tr('networkProxy.throttleDisableNow')));
+        await tester.pumpAndSettle();
+        expect(disabledResult, isNotNull);
+        expect(disabledResult!.enabled, isFalse);
+        expect(disabledResult!.preset, 'off');
+      },
+    );
+  });
+
+  group('ProxySession.isThrottled', () {
+    test('identifies throttled sessions without conflating pure mock rules', () {
+      ProxySession buildSession({
+        required bool isMocked,
+        String? matchedRule,
+      }) {
+        return ProxySession(
+          id: '1',
+          timestamp: 0,
+          method: 'GET',
+          url: 'https://example.com',
+          host: 'example.com',
+          path: '/',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 10,
+          reqHeaders: const {},
+          reqBody: '',
+          reqSize: 0,
+          respHeaders: const {},
+          respBody: '',
+          respSize: 0,
+          isMocked: isMocked,
+          matchedRule: matchedRule,
+          clientIP: '127.0.0.1',
+        );
+      }
+
+      expect(
+        buildSession(isMocked: false, matchedRule: 'Throttle (Drop)').isThrottled,
+        isTrue,
+      );
+      expect(
+        buildSession(isMocked: true, matchedRule: 'Rewrite A, Throttle (3G)')
+            .isThrottled,
+        isTrue,
+      );
+      expect(
+        buildSession(isMocked: true, matchedRule: 'My Mock Rule').isThrottled,
+        isFalse,
+      );
+      expect(buildSession(isMocked: false).isThrottled, isFalse);
     });
   });
 }

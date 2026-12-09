@@ -132,6 +132,17 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
     }
     final downKbps = _parseNonNegInt(_downKbpsCtrl).clamp(0, 1024000);
     final upKbps = _parseNonNegInt(_upKbpsCtrl).clamp(0, 1024000);
+    if (!forceDisable &&
+        _enabled &&
+        maxMs == 0 &&
+        downKbps == 0 &&
+        upKbps == 0 &&
+        _dropRatePct == 0) {
+      setState(() {
+        _validationError = tr('networkProxy.throttleEmptyConfig');
+      });
+      return;
+    }
     final effectiveEnabled = forceDisable ? false : _enabled;
     final profile = ProxyThrottleProfile(
       enabled: effectiveEnabled,
@@ -277,22 +288,25 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
                           key: const ValueKey('proxy_throttle_enable_switch'),
                           value: _enabled,
                           onChanged: (val) {
+                            if (val && _preset == 'off') {
+                              final minMs = _parseNonNegInt(_minDelayCtrl);
+                              final maxMs = _parseNonNegInt(_maxDelayCtrl);
+                              final down = _parseNonNegInt(_downKbpsCtrl);
+                              final up = _parseNonNegInt(_upKbpsCtrl);
+                              if (minMs == 0 &&
+                                  maxMs == 0 &&
+                                  down == 0 &&
+                                  up == 0 &&
+                                  _dropRatePct == 0) {
+                                // Default to 3G preset when turning on from blank state
+                                _applyPreset('3g');
+                                return;
+                              }
+                            }
                             setState(() {
                               _enabled = val;
+                              _validationError = null;
                               if (val && _preset == 'off') {
-                                final minMs = _parseNonNegInt(_minDelayCtrl);
-                                final maxMs = _parseNonNegInt(_maxDelayCtrl);
-                                final down = _parseNonNegInt(_downKbpsCtrl);
-                                final up = _parseNonNegInt(_upKbpsCtrl);
-                                if (minMs == 0 &&
-                                    maxMs == 0 &&
-                                    down == 0 &&
-                                    up == 0 &&
-                                    _dropRatePct == 0) {
-                                  // Default to 3G preset when turning on from blank state
-                                  _applyPreset('3g');
-                                  return;
-                                }
                                 _preset = 'custom';
                               }
                             });
@@ -459,39 +473,49 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
                         ),
                       ),
                       ChoiceChip(
+                        key: const ValueKey('throttle_drop_mode_drop'),
                         label: Text(tr('networkProxy.throttleDropModeDrop')),
                         selected: _dropMode == 'drop',
-                        onSelected: (_) {
-                          setState(() {
-                            _dropMode = 'drop';
-                            _preset = 'custom';
-                          });
-                        },
+                        onSelected: _dropRatePct > 0
+                            ? (_) {
+                                setState(() {
+                                  _dropMode = 'drop';
+                                  _preset = 'custom';
+                                  _validationError = null;
+                                });
+                              }
+                            : null,
                         visualDensity: VisualDensity.compact,
                       ),
                       ChoiceChip(
+                        key: const ValueKey('throttle_drop_mode_timeout'),
                         label: Text(tr('networkProxy.throttleDropModeTimeout')),
                         selected: _dropMode == 'timeout',
-                        onSelected: (_) {
-                          setState(() {
-                            _dropMode = 'timeout';
-                            _preset = 'custom';
-                          });
-                        },
+                        onSelected: _dropRatePct > 0
+                            ? (_) {
+                                setState(() {
+                                  _dropMode = 'timeout';
+                                  _preset = 'custom';
+                                  _validationError = null;
+                                });
+                              }
+                            : null,
                         visualDensity: VisualDensity.compact,
                       ),
                     ],
                   ),
                   Slider(
+                    key: const ValueKey('throttle_drop_rate_slider'),
                     value: _dropRatePct.toDouble(),
                     min: 0,
                     max: 100,
-                    divisions: 20,
+                    divisions: 100,
                     label: '$_dropRatePct%',
                     onChanged: (v) {
                       setState(() {
                         _dropRatePct = v.round();
                         _preset = 'custom';
+                        _validationError = null;
                         if (_dropRatePct > 0) _enabled = true;
                       });
                     },

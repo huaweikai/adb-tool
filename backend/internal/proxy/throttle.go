@@ -21,9 +21,32 @@ type ThrottleProfile struct {
 	DownloadKbps   int    `json:"downloadKbps"`   // Downstream speed cap in KB/s (0 = unlimited)
 	UploadKbps     int    `json:"uploadKbps"`     // Upstream speed cap in KB/s (0 = unlimited)
 	DropRatePct    int    `json:"dropRatePct"`    // 0..100 probability of fault injection
-	DropMode       string `json:"dropMode"`       // "drop" (502 + close conn) | "timeout" (504)
+	DropMode       string `json:"dropMode"`       // "drop" (502 Bad Gateway) | "timeout" (504 Gateway Timeout)
 	TargetClientID string `json:"targetClientId"` // "" = all devices; otherwise specific clientId (e.g. "usb:SER_1")
-	HostPattern    string `json:"hostPattern"`    // "" = all hosts; optional comma-separated host/wildcard patterns
+	HostPattern    string `json:"hostPattern"`    // "" = all hosts; optional comma/semicolon-separated host/wildcard patterns
+}
+
+// HasEffect reports whether the profile has at least one active network impairment parameter.
+func (p ThrottleProfile) HasEffect() bool {
+	return p.MaxDelayMs > 0 || p.DownloadKbps > 0 || p.UploadKbps > 0 || p.DropRatePct > 0
+}
+
+// SessionLabel returns a concise human-readable badge label for captured ProxySession records.
+func (p ThrottleProfile) SessionLabel() string {
+	switch strings.ToLower(strings.TrimSpace(p.Preset)) {
+	case "slow_fixed":
+		return "Throttle (1s Delay)"
+	case "3g":
+		return "Throttle (3G)"
+	case "2g":
+		return "Throttle (2G)"
+	case "elevator":
+		return "Throttle (Jitter)"
+	case "offline":
+		return "Throttle (Offline)"
+	default:
+		return "Throttle (Custom)"
+	}
 }
 
 func defaultThrottleProfile() ThrottleProfile {
@@ -92,10 +115,7 @@ func (p ThrottleProfile) Matches(clientID, host string) bool {
 	if !p.Enabled {
 		return false
 	}
-	normHost := strings.ToLower(strings.TrimSpace(host))
-	if idx := strings.LastIndex(normHost, ":"); idx > 0 && !strings.Contains(normHost, "]") {
-		normHost = normHost[:idx]
-	}
+	normHost := NormalizePassthroughPattern(host)
 	// Never throttle certificate download magic domains.
 	if normHost == "mitm.it" || normHost == "adb.tool" {
 		return false
@@ -104,16 +124,25 @@ func (p ThrottleProfile) Matches(clientID, host string) bool {
 		return false
 	}
 	if p.HostPattern != "" {
+		parts := strings.FieldsFunc(p.HostPattern, func(r rune) bool {
+			return r == ',' || r == '，' || r == ';' || r == '；' || r == '\n' || r == '\r'
+		})
+		hasPattern := false
 		matched := false
-		for _, part := range strings.Split(p.HostPattern, ",") {
-			pat := strings.ToLower(strings.TrimSpace(part))
+		for _, part := range parts {
+			pat := NormalizePassthroughPattern(part)
 			if pat == "" {
 				continue
+			}
+			hasPattern = true
+			if pat == "*" {
+				matched = true
+				break
 			}
 			if strings.HasPrefix(pat, "*.") {
 				suffix := pat[1:] // ".example.com"
 				bare := pat[2:]   // "example.com"
-				if normHost == bare || strings.HasSuffix(normHost, suffix) {
+				if bare != "" && (normHost == bare || strings.HasSuffix(normHost, suffix)) {
 					matched = true
 					break
 				}
@@ -122,7 +151,7 @@ func (p ThrottleProfile) Matches(clientID, host string) bool {
 				break
 			}
 		}
-		if !matched {
+		if hasPattern && !matched {
 			return false
 		}
 	}
@@ -165,11 +194,13 @@ type ThrottleStore struct {
 	mu      sync.RWMutex
 	profile ThrottleProfile
 	file    string
+	epochCh chan struct{}
 }
 
 func NewThrottleStore(storageDir string) *ThrottleStore {
 	s := &ThrottleStore{
 		profile: defaultThrottleProfile(),
+		epochCh: make(chan struct{}),
 	}
 	if storageDir != "" {
 		s.file = filepath.Join(storageDir, "throttle.json")
@@ -206,12 +237,20 @@ func (s *ThrottleStore) saveLocked() {
 }
 
 func (s *ThrottleStore) Get() ThrottleProfile {
+	p, _ := s.GetWithSignal()
+	return p
+}
+
+// GetWithSignal returns the active profile along with a channel that closes as soon
+// as the throttle configuration is disabled or modified, allowing in-flight delays
+// and bandwidth-limited readers to release immediately.
+func (s *ThrottleStore) GetWithSignal() (ThrottleProfile, <-chan struct{}) {
 	if s == nil {
-		return defaultThrottleProfile()
+		return defaultThrottleProfile(), nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.profile
+	return s.profile, s.epochCh
 }
 
 func (s *ThrottleStore) Set(p ThrottleProfile) ThrottleProfile {
@@ -222,24 +261,50 @@ func (s *ThrottleStore) Set(p ThrottleProfile) ThrottleProfile {
 	s.mu.Lock()
 	s.profile = norm
 	s.saveLocked()
+	if s.epochCh != nil {
+		close(s.epochCh)
+	}
+	s.epochCh = make(chan struct{})
 	s.mu.Unlock()
 	return norm
 }
 
+const maxThrottleSleepMs = 600000 // 10 minutes upper safety bound (includes computed upload pacing)
+
 // sleepWithContext sleeps for [ms] milliseconds unless ctx is canceled first.
 func sleepWithContext(ctx context.Context, ms int) bool {
-	clamped := clampDelayMs(ms)
-	if clamped <= 0 {
+	return sleepWithContextOrAbort(ctx, nil, ms)
+}
+
+// sleepWithContextOrAbort sleeps for [ms] milliseconds.
+// Returns false ONLY when [ctx] (the client request) is canceled.
+// If [abortCh] closes (e.g. user disabled or changed throttling), it wakes up
+// immediately and returns true so the request proceeds unblocked.
+func sleepWithContextOrAbort(ctx context.Context, abortCh <-chan struct{}, ms int) bool {
+	if ms <= 0 {
 		return true
 	}
-	timer := time.NewTimer(time.Duration(clamped) * time.Millisecond)
+	if ms > maxThrottleSleepMs {
+		ms = maxThrottleSleepMs
+	}
+	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
 	defer timer.Stop()
-	if ctx == nil {
+	if ctx == nil && abortCh == nil {
 		<-timer.C
 		return true
 	}
+	if ctx == nil {
+		select {
+		case <-timer.C:
+			return true
+		case <-abortCh:
+			return true
+		}
+	}
 	select {
 	case <-timer.C:
+		return true
+	case <-abortCh:
 		return true
 	case <-ctx.Done():
 		return false
@@ -247,18 +312,31 @@ func sleepWithContext(ctx context.Context, ms int) bool {
 }
 
 // throttledReader rate-limits an io.Reader to approximately [bytesPerSec] bytes/sec.
-// It paces reads smoothly in ~50ms slices and exits promptly if ctx is canceled.
+// It paces reads smoothly in ~50ms slices, caps idle-time burst credit, exits promptly
+// if ctx is canceled, and bypasses throttling immediately if abortCh closes.
 type throttledReader struct {
 	r           io.Reader
 	bytesPerSec int64
 	chunkSize   int
 	ctx         context.Context
-	started     bool
-	startTime   time.Time
-	totalRead   int64
+	abortCh     <-chan struct{}
+	nextAllowed time.Time
+	bypassed    bool
+	onDone      func()
+	doneOnce    sync.Once
 }
 
 func newThrottledReader(r io.Reader, bytesPerSec int64, ctx context.Context) io.Reader {
+	return newThrottledReaderWithOptions(r, bytesPerSec, ctx, nil, nil)
+}
+
+func newThrottledReaderWithOptions(
+	r io.Reader,
+	bytesPerSec int64,
+	ctx context.Context,
+	abortCh <-chan struct{},
+	onDone func(),
+) io.Reader {
 	if r == nil || bytesPerSec <= 0 {
 		return r
 	}
@@ -275,20 +353,47 @@ func newThrottledReader(r io.Reader, bytesPerSec int64, ctx context.Context) io.
 		bytesPerSec: bytesPerSec,
 		chunkSize:   chunk,
 		ctx:         ctx,
+		abortCh:     abortCh,
+		onDone:      onDone,
 	}
+}
+
+func (t *throttledReader) notifyDone() {
+	if t.onDone != nil {
+		t.doneOnce.Do(t.onDone)
+	}
+}
+
+func (t *throttledReader) checkBypassed() bool {
+	if t.bypassed {
+		return true
+	}
+	if t.abortCh != nil {
+		select {
+		case <-t.abortCh:
+			t.bypassed = true
+			return true
+		default:
+		}
+	}
+	return false
 }
 
 func (t *throttledReader) Read(p []byte) (int, error) {
 	if t.ctx != nil {
 		select {
 		case <-t.ctx.Done():
+			t.notifyDone()
 			return 0, t.ctx.Err()
 		default:
 		}
 	}
-	if !t.started {
-		t.started = true
-		t.startTime = time.Now()
+	if t.checkBypassed() {
+		n, err := t.r.Read(p)
+		if err != nil {
+			t.notifyDone()
+		}
+		return n, err
 	}
 
 	slice := p
@@ -297,23 +402,49 @@ func (t *throttledReader) Read(p []byte) (int, error) {
 	}
 
 	n, err := t.r.Read(slice)
-	if n > 0 {
-		t.totalRead += int64(n)
-		expected := time.Duration(float64(t.totalRead) / float64(t.bytesPerSec) * float64(time.Second))
-		elapsed := time.Since(t.startTime)
-		if wait := expected - elapsed; wait > 0 {
+	if n > 0 && !t.checkBypassed() {
+		now := time.Now()
+		// Reset schedule when upstream paused so idle periods cannot accumulate burst credit.
+		if t.nextAllowed.IsZero() || now.After(t.nextAllowed) {
+			t.nextAllowed = now
+		}
+		chunkDur := time.Duration(float64(n) / float64(t.bytesPerSec) * float64(time.Second))
+		t.nextAllowed = t.nextAllowed.Add(chunkDur)
+		if wait := time.Until(t.nextAllowed); wait > 0 {
 			timer := time.NewTimer(wait)
 			if t.ctx != nil {
 				select {
 				case <-timer.C:
+				case <-t.abortCh:
+					timer.Stop()
+					t.bypassed = true
 				case <-t.ctx.Done():
 					timer.Stop()
+					t.notifyDone()
 					return n, t.ctx.Err()
+				}
+			} else if t.abortCh != nil {
+				select {
+				case <-timer.C:
+				case <-t.abortCh:
+					timer.Stop()
+					t.bypassed = true
 				}
 			} else {
 				<-timer.C
 			}
 		}
 	}
+	if err != nil {
+		t.notifyDone()
+	}
 	return n, err
+}
+
+type failingReader struct {
+	err error
+}
+
+func (f failingReader) Read([]byte) (int, error) {
+	return 0, f.err
 }

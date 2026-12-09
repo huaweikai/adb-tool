@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	mitmproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
 
@@ -233,5 +234,226 @@ func TestSleepWithContextReturnsFalseOnCancel(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 		t.Fatalf("expected prompt return on cancel, took %v", elapsed)
+	}
+}
+
+func TestThrottleHostPatternEdgeCases(t *testing.T) {
+	// Comma/space-only HostPattern should NOT silently block all hosts
+	blankComma := ThrottleProfile{
+		Enabled:     true,
+		MinDelayMs:  100,
+		MaxDelayMs:  100,
+		HostPattern: " , ， ; ",
+	}
+	if !blankComma.Matches("local", "any.example.org:443") {
+		t.Fatalf("expected separator-only HostPattern to match all hosts")
+	}
+
+	// Chinese comma, semicolon, URL scheme/path pasted by QA, and IPv6 host:port
+	multi := ThrottleProfile{
+		Enabled:     true,
+		MinDelayMs:  100,
+		MaxDelayMs:  100,
+		HostPattern: "*.a.com，https://api.b.com/v1/users; ::1",
+	}
+	if !multi.Matches("local", "sub.a.com:443") {
+		t.Fatalf("expected Chinese-comma wildcard host to match")
+	}
+	if !multi.Matches("local", "api.b.com:8443") {
+		t.Fatalf("expected URL-normalized host pattern to match")
+	}
+	if !multi.Matches("local", "[::1]:8443") {
+		t.Fatalf("expected IPv6 host with port to match")
+	}
+	if multi.Matches("local", "other.org") {
+		t.Fatalf("expected unrelated host not to match")
+	}
+}
+
+func TestThrottleLiveDisableUnblocksSleepAndReader(t *testing.T) {
+	store := NewThrottleStore(t.TempDir())
+	store.Set(ThrottleProfile{
+		Enabled:      true,
+		Preset:       "2g",
+		MinDelayMs:   5000,
+		MaxDelayMs:   5000,
+		DownloadKbps: 2, // very slow: 2 KB/s
+	})
+
+	_, abortCh := store.GetWithSignal()
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		store.Set(ThrottleProfile{Enabled: false, Preset: "off"})
+	}()
+
+	// 1. Sleep wakes up promptly and returns true (NOT client canceled)
+	start := time.Now()
+	if ok := sleepWithContextOrAbort(context.Background(), abortCh, 5000); !ok {
+		t.Fatalf("expected live disable to wake sleepWithContextOrAbort with true")
+	}
+	if elapsed := time.Since(start); elapsed > 600*time.Millisecond {
+		t.Fatalf("expected prompt wakeup on live disable, took %v", elapsed)
+	}
+
+	// 2. Active throttledReader switches to full speed immediately on disable
+	store.Set(ThrottleProfile{Enabled: true, Preset: "2g", DownloadKbps: 2})
+	_, abortCh2 := store.GetWithSignal()
+	payload := bytes.Repeat([]byte("z"), 32*1024) // would take 16s at 2 KB/s
+	doneCalled := false
+	r := newThrottledReaderWithOptions(
+		bytes.NewReader(payload),
+		2*1024,
+		context.Background(),
+		abortCh2,
+		func() { doneCalled = true },
+	)
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		store.Set(ThrottleProfile{Enabled: false, Preset: "off"})
+	}()
+	readStart := time.Now()
+	out, err := io.ReadAll(r)
+	readElapsed := time.Since(readStart)
+	if err != nil {
+		t.Fatalf("unexpected read err on live disable: %v", err)
+	}
+	if len(out) != len(payload) {
+		t.Fatalf("expected full %d bytes, got %d", len(payload), len(out))
+	}
+	if readElapsed > 1000*time.Millisecond {
+		t.Fatalf("expected unthrottled fast completion after disable, took %v", readElapsed)
+	}
+	if !doneCalled {
+		t.Fatalf("expected onDone callback to fire on EOF")
+	}
+}
+
+func TestThrottleAddonTimeoutCancelLargeUploadMockPrecedenceAndResponseDuration(t *testing.T) {
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+	u, _ := url.Parse("https://api.example.com/v1/items")
+
+	// 1. DropMode=timeout returns 504 + Throttle (Timeout)
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "offline",
+		DropRatePct: 100,
+		DropMode:    "timeout",
+	})
+	fTimeout := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: http.MethodGet, URL: u, Header: make(http.Header)},
+	}
+	addon.Request(fTimeout)
+	if fTimeout.Response == nil || fTimeout.Response.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("expected 504 timeout response, got %+v", fTimeout.Response)
+	}
+
+	// 2. Per-URL Mock rule takes precedence over global 100% drop
+	srv.Rules().Save(&MockRule{
+		Name:       "Items Mock",
+		Enabled:    true,
+		Method:     http.MethodGet,
+		URLPattern: "/v1/items",
+		Action:     "mock",
+		MockStatus: http.StatusCreated,
+		MockBody:   `{"mocked":true}`,
+	})
+	fMock := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: http.MethodGet, URL: u, Header: make(http.Header)},
+	}
+	addon.Request(fMock)
+	if fMock.Response == nil || fMock.Response.StatusCode != http.StatusCreated {
+		t.Fatalf("expected per-URL mock rule (201) to take precedence over throttle, got %+v", fMock.Response)
+	}
+
+	// 3. Streaming chunked large upload (f.Stream=true) is dropped in StreamRequestModifier
+	largeURL, _ := url.Parse("https://upload.example.com/v1/video")
+	fChunked := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Stream:    true,
+		Request:   &mitmproxy.Request{Method: http.MethodPost, URL: largeURL, Header: make(http.Header)},
+	}
+	dropReader := addon.StreamRequestModifier(fChunked, bytes.NewReader([]byte("big chunked payload")))
+	if _, rerr := io.ReadAll(dropReader); rerr == nil {
+		t.Fatalf("expected chunked streaming upload under 100%% drop to return failing reader error")
+	}
+
+	// 4. Context cancel during delay short-circuits with 499
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:    true,
+		Preset:     "slow_fixed",
+		MinDelayMs: 3000,
+		MaxDelayMs: 3000,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+	rawCancelReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, largeURL.String(), nil)
+	// Manually test sleepWithContextOrAbort + 499 path using flowContext fallback check
+	if sleepWithContextOrAbort(rawCancelReq.Context(), nil, 3000) {
+		t.Fatalf("expected canceled request context to abort sleep with false")
+	}
+
+	// 5. Response() tags session with Throttle label, streams via BodyReader, and updates DurationMs on EOF
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:      true,
+		Preset:       "3g",
+		DownloadKbps: 32,
+	})
+	body := bytes.Repeat([]byte("r"), 8*1024) // ~250ms at 32 KB/s
+	fResp := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: http.MethodGet, URL: largeURL, Header: make(http.Header)},
+		Response: &mitmproxy.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/octet-stream"}},
+			Body:       body,
+		},
+	}
+	addon.Response(fResp)
+	if fResp.Response.Body != nil || fResp.Response.BodyReader == nil {
+		t.Fatalf("expected buffered Response to switch Body into throttled BodyReader")
+	}
+	sessBefore := srv.Sessions().GetByID(fResp.Id.String())
+	if sessBefore == nil || sessBefore.MatchedRule != "Throttle (3G)" || sessBefore.IsMocked {
+		t.Fatalf("expected session tagged with Throttle (3G) and IsMocked=false, got %+v", sessBefore)
+	}
+	readOut, rerr := io.ReadAll(fResp.Response.BodyReader)
+	if rerr != nil || len(readOut) != len(body) {
+		t.Fatalf("unexpected throttled response read: len=%d err=%v", len(readOut), rerr)
+	}
+	sessAfter := srv.Sessions().GetByID(fResp.Id.String())
+	if sessAfter == nil || sessAfter.DurationMs < 150 {
+		t.Fatalf("expected session DurationMs to update after throttled download, got %+v", sessAfter)
+	}
+
+	// 6. StreamResponseModifier skips X-Mocked-By responses and wraps normal streaming responses
+	rawStream := bytes.NewReader([]byte("stream"))
+	fMockedStream := &mitmproxy.Flow{
+		Stream:   true,
+		Request:  &mitmproxy.Request{Method: http.MethodGet, URL: largeURL, Header: make(http.Header)},
+		Response: &mitmproxy.Response{Header: http.Header{"X-Mocked-By": []string{"ADB-Tool-Proxy"}}},
+	}
+	if got := addon.StreamResponseModifier(fMockedStream, rawStream); got != rawStream {
+		t.Fatalf("expected StreamResponseModifier to skip X-Mocked-By responses")
+	}
+	fRealStream := &mitmproxy.Flow{
+		Stream:   true,
+		Request:  &mitmproxy.Request{Method: http.MethodGet, URL: largeURL, Header: make(http.Header)},
+		Response: &mitmproxy.Response{Header: make(http.Header)},
+	}
+	if got := addon.StreamResponseModifier(fRealStream, rawStream); got == rawStream {
+		t.Fatalf("expected StreamResponseModifier to wrap streaming response with throttledReader")
 	}
 }

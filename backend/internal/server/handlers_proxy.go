@@ -311,9 +311,9 @@ func (s *Server) handleProxyThrottle(w http.ResponseWriter, r *http.Request) {
 		}
 		saved := s.proxyServer.Throttle().Set(req)
 		Log.Add("proxy throttle updated", fmt.Sprintf(
-			"enabled=%v preset=%s delay=%d..%dms down=%dKB/s up=%dKB/s drop=%d%%(%s) client=%s",
+			"enabled=%v preset=%s delay=%d..%dms down=%dKB/s up=%dKB/s drop=%d%%(%s) client=%s host=%s",
 			saved.Enabled, saved.Preset, saved.MinDelayMs, saved.MaxDelayMs,
-			saved.DownloadKbps, saved.UploadKbps, saved.DropRatePct, saved.DropMode, saved.TargetClientID,
+			saved.DownloadKbps, saved.UploadKbps, saved.DropRatePct, saved.DropMode, saved.TargetClientID, saved.HostPattern,
 		), nil, 0)
 		writeJSON(w, saved)
 

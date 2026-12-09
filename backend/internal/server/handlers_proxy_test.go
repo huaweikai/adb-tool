@@ -453,4 +453,33 @@ func TestProxyHandlerThrottle(t *testing.T) {
 	if !got.Enabled || got.MinDelayMs != 500 || got.MaxDelayMs != 2500 || got.DownloadKbps != 120 || got.DropRatePct != 15 || got.TargetClientID != "usb:SER_A" {
 		t.Fatalf("unexpected saved throttle profile: %+v", got)
 	}
+
+	// GET /api/proxy/status embeds active throttle profile
+	wStatus := httptest.NewRecorder()
+	s.handleProxyStatus(wStatus, httptest.NewRequest(http.MethodGet, "/api/proxy/status", nil))
+	if wStatus.Code != http.StatusOK || !strings.Contains(wStatus.Body.String(), `"preset":"elevator"`) {
+		t.Fatalf("expected status response to include throttle profile, got code=%d body=%s", wStatus.Code, wStatus.Body.String())
+	}
+
+	// PUT also updates throttle
+	putPayload, _ := json.Marshal(proxy.ThrottleProfile{Enabled: false, Preset: "off"})
+	wPut := httptest.NewRecorder()
+	s.handleProxyThrottle(wPut, httptest.NewRequest(http.MethodPut, "/api/proxy/throttle", bytes.NewReader(putPayload)))
+	if wPut.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT throttle, got %d", wPut.Code)
+	}
+
+	// Invalid JSON returns 400
+	wBad := httptest.NewRecorder()
+	s.handleProxyThrottle(wBad, httptest.NewRequest(http.MethodPost, "/api/proxy/throttle", strings.NewReader("{bad")))
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid JSON, got %d", wBad.Code)
+	}
+
+	// Disallowed HTTP method returns 405
+	wDel := httptest.NewRecorder()
+	s.handleProxyThrottle(wDel, httptest.NewRequest(http.MethodDelete, "/api/proxy/throttle", nil))
+	if wDel.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 on DELETE throttle, got %d", wDel.Code)
+	}
 }

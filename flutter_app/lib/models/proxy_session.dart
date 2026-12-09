@@ -92,6 +92,10 @@ class ProxySession {
   bool get isRedirect => statusCode >= 300 && statusCode < 400;
   bool get isClientError => statusCode >= 400 && statusCode < 500;
   bool get isServerError => statusCode >= 500;
+  bool get isThrottled {
+    final rule = matchedRule?.trim() ?? '';
+    return rule.startsWith('Throttle') || rule.contains('Throttle (');
+  }
 
   Map<String, String> get requestHeaders => reqHeaders;
   String get requestBody => reqBody;

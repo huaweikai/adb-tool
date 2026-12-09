@@ -77,6 +77,34 @@ func (s *SessionStore) Add(session *ProxySession) {
 	s.mu.Unlock()
 }
 
+// UpdateDuration updates an existing session's DurationMs in-place and broadcasts
+// the updated snapshot so live UI reflects real throttled transfer durations.
+func (s *SessionStore) UpdateDuration(id string, durationMs int64) {
+	if s == nil || id == "" || durationMs < 0 {
+		return
+	}
+	s.mu.Lock()
+	var updated *ProxySession
+	for i := len(s.sessions) - 1; i >= 0; i-- {
+		if s.sessions[i].ID == id {
+			cp := *s.sessions[i]
+			cp.DurationMs = durationMs
+			s.sessions[i] = &cp
+			updated = &cp
+			break
+		}
+	}
+	if updated != nil {
+		for ch := range s.subscribers {
+			select {
+			case ch <- updated:
+			default:
+			}
+		}
+	}
+	s.mu.Unlock()
+}
+
 // Subscribe returns a channel that receives newly captured sessions.
 func (s *SessionStore) Subscribe() chan *ProxySession {
 	ch := make(chan *ProxySession, 100)
