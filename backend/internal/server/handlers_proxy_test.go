@@ -378,3 +378,36 @@ func TestProxyHandlersRulesImport(t *testing.T) {
 		t.Fatalf("expected 1 rule after replace import, got %d", len(s.proxyServer.Rules().GetAll()))
 	}
 }
+
+func TestProxyHandlerReplay(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"replayed":true}`))
+	}))
+	defer upstream.Close()
+
+	s := newTestProxyServer(t)
+	body, _ := json.Marshal(proxy.ReplayRequest{
+		Method:  "GET",
+		URL:     upstream.URL + "/ping",
+		Headers: map[string]string{"X-Test": "1"},
+	})
+	w := httptest.NewRecorder()
+	s.handleProxyReplay(w, httptest.NewRequest(http.MethodPost, "/api/proxy/replay", bytes.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on replay, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp apiResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode apiResponse: %v", err)
+	}
+	dataBytes, _ := json.Marshal(resp.Data)
+	var got proxy.ProxySession
+	if err := json.Unmarshal(dataBytes, &got); err != nil {
+		t.Fatalf("decode ProxySession: %v", err)
+	}
+	if got.StatusCode != http.StatusOK || got.RespBody != `{"replayed":true}` || got.ClientIP != "Replay" {
+		t.Fatalf("unexpected replay session: %+v", got)
+	}
+}

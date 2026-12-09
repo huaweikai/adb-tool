@@ -147,6 +147,29 @@ mixin NetworkProxyApi on ApiBase {
     return isOk(response);
   }
 
+  Future<ProxySession> replayProxyRequest({
+    required String method,
+    required String url,
+    required Map<String, String> headers,
+    required String body,
+    bool followRedirects = false,
+    int timeoutMs = 30000,
+  }) async {
+    final response = await dio.post(
+      '/api/proxy/replay',
+      data: {
+        'method': method,
+        'url': url,
+        'headers': headers,
+        'body': body,
+        'followRedirects': followRedirects,
+        'timeoutMs': timeoutMs,
+      },
+    );
+    throwIfNotOk(response);
+    return ProxySession.fromJson(responseMap(response));
+  }
+
   Future<List<MockRule>> getMockRules() async {
     final response = await dio.get('/api/proxy/rules');
     throwIfNotOk(response);

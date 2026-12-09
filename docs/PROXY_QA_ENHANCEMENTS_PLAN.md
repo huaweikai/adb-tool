@@ -67,3 +67,10 @@
   - 新增 `flutter_app/lib/utils/jwt_utils.dart`，自动识别 Header 中的 JWT 并解析 Header、Payload 与 `exp` 过期状态。
   - 在请求/响应 Headers 表格中，对识别出的 JWT 行展示「解码 JWT」按钮并弹窗显示格式化 JSON 与过期倒计时/已过期提示。
 - **测试**：`flutter_app/test/jwt_utils_test.dart` 覆盖标准 JWT、Bearer 前缀、非法 token、过期/未过期判断。
+
+### [x] 8. 原样重发与编辑重发（Repeat & Edit Replay）
+- **痛点**：开发改完后端接口或测试验证参数校验时，每次在手机上重走 UI 流程非常耗时。
+- **实现**：
+  - **Go 后端**：新增 `backend/internal/proxy/replay.go` 与 `POST /api/proxy/replay`，支持自定义 Method/URL/Headers/Body、自动 gzip 解压、可选跟随重定向，结果写入 SessionStore 并标记 `ClientIP: "Replay"`。
+  - **Flutter 前端**：新增 `flutter_app/lib/widgets/request_replay_dialog.dart`（可增删/开关 Header、JSON Body 格式化/压缩/校验），并在详情头与右键菜单接入「原样重发」与「编辑重发」，列表显示 `REPLAY` 徽标。
+- **测试**：Go 单测 `replay_test.go` & `handlers_proxy_test.go`，Flutter 单测 `request_replay_dialog_test.dart`。

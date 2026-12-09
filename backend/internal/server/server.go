@@ -380,6 +380,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/proxy/sessions", s.handleProxySessions)
 	mux.HandleFunc("GET /api/proxy/session/detail", s.handleProxySessionDetail)
 	mux.HandleFunc("POST /api/proxy/sessions/clear", s.handleProxySessionsClear)
+	mux.HandleFunc("POST /api/proxy/replay", s.handleProxyReplay)
 	mux.HandleFunc("/api/proxy/rules", s.handleProxyRules)
 	mux.HandleFunc("POST /api/proxy/rules/import", s.handleProxyRulesImport)
 	mux.HandleFunc("/api/proxy/passthrough", s.handleProxyPassthrough)

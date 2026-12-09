@@ -21,6 +21,7 @@ import '../widgets/device_proxy_dialog.dart';
 import '../widgets/json_body_viewer.dart';
 import '../widgets/mock_rule_edit_dialog.dart';
 import '../widgets/page_header_bar.dart';
+import '../widgets/request_replay_dialog.dart';
 
 class NetworkProxyScreen extends StatefulWidget {
   const NetworkProxyScreen({super.key});
@@ -33,6 +34,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   ApiClient get _api => context.read<ApiClient>();
 
   bool _loading = false;
+  bool _replaying = false;
   ProxyStatus? _status;
   final TextEditingController _portCtrl = TextEditingController(text: '8899');
   final TextEditingController _searchCtrl = TextEditingController();
@@ -1746,6 +1748,84 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     });
   }
 
+  void _acceptReplayedSession(ProxySession result) {
+    if (!mounted) return;
+    setState(() {
+      final idx = _sessions.indexWhere((s) => s.id == result.id);
+      if (idx >= 0) {
+        _sessions[idx] = result;
+      } else {
+        _sessions.insert(0, result);
+        if (_sessions.length > 500) {
+          _sessions.removeLast();
+        }
+      }
+      _selectedSession = result;
+      _inspectorTab = 0;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          tr('networkProxy.replaySuccess', {
+            'status': '${result.statusCode}',
+            'ms': '${result.durationMs}',
+          }),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _repeatSession(ProxySession session) async {
+    if (_replaying || session.method.toUpperCase() == 'CONNECT') return;
+    setState(() => _replaying = true);
+    try {
+      final result = await _api.replayProxyRequest(
+        method: session.method,
+        url: session.url,
+        headers: session.requestHeaders,
+        body: session.requestBody,
+      );
+      _acceptReplayedSession(result);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppSemanticColors.of(context).danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _replaying = false);
+    }
+  }
+
+  Future<void> _editAndReplaySession(ProxySession session) async {
+    if (session.method.toUpperCase() == 'CONNECT') return;
+    final result = await showRequestReplayDialog(
+      context,
+      initialSession: session,
+      onSend: ({
+        required String method,
+        required String url,
+        required Map<String, String> headers,
+        required String body,
+        required bool followRedirects,
+      }) {
+        return _api.replayProxyRequest(
+          method: method,
+          url: url,
+          headers: headers,
+          body: body,
+          followRedirects: followRedirects,
+        );
+      },
+    );
+    if (result != null) {
+      _acceptReplayedSession(result);
+    }
+  }
+
   Future<void> _showSessionContextMenu(
     BuildContext menuContext,
     Offset globalPosition,
@@ -1847,6 +1927,28 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           ),
         if (!isTunnel)
           PopupMenuItem(
+            value: 'repeat',
+            child: Row(
+              children: [
+                const Icon(Icons.replay, size: 16),
+                const SizedBox(width: 8),
+                Text(tr('networkProxy.repeatRequest')),
+              ],
+            ),
+          ),
+        if (!isTunnel)
+          PopupMenuItem(
+            value: 'edit_replay',
+            child: Row(
+              children: [
+                const Icon(Icons.edit_note, size: 16),
+                const SizedBox(width: 8),
+                Text(tr('networkProxy.editAndReplay')),
+              ],
+            ),
+          ),
+        if (!isTunnel)
+          PopupMenuItem(
             value: 'quick_mock',
             child: Row(
               children: [
@@ -1898,6 +2000,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('networkProxy.bugSummaryCopied'))),
         );
+        break;
+      case 'repeat':
+        await _repeatSession(session);
+        break;
+      case 'edit_replay':
+        await _editAndReplaySession(session);
         break;
       case 'quick_mock':
         _quickMockSession(session);
@@ -2657,6 +2765,28 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                                   ),
                                                 ),
                                               ),
+                                            if (session.clientIp == 'Replay')
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 1,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: semantic.info
+                                                      .withValues(alpha: 0.18),
+                                                  borderRadius:
+                                                      BorderRadius.circular(3),
+                                                ),
+                                                child: Text(
+                                                  tr('networkProxy.replayBadge'),
+                                                  style: TextStyle(
+                                                    fontSize: 9,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: semantic.info,
+                                                  ),
+                                                ),
+                                              ),
                                           ],
                                         ),
                                       ),
@@ -2952,6 +3082,41 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       ),
                     );
                   },
+                ),
+              if (session.method.toUpperCase() != 'CONNECT')
+                IconButton(
+                  key: const ValueKey('inspector_repeat_btn'),
+                  tooltip: tr('networkProxy.repeatRequest'),
+                  icon: _replaying
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 1.8),
+                        )
+                      : const Icon(Icons.replay, size: 15),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(4),
+                  constraints:
+                      const BoxConstraints(minWidth: 28, minHeight: 28),
+                  onPressed:
+                      _replaying ? null : () => _repeatSession(session),
+                ),
+              if (session.method.toUpperCase() != 'CONNECT')
+                OutlinedButton.icon(
+                  key: const ValueKey('inspector_edit_replay_btn'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  onPressed: () => _editAndReplaySession(session),
+                  icon: const Icon(Icons.edit_note, size: 15),
+                  label: Text(
+                    tr('networkProxy.editAndReplay'),
+                    style: const TextStyle(fontSize: 11),
+                  ),
                 ),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(

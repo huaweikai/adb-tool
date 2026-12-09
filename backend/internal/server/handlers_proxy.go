@@ -131,6 +131,34 @@ func (s *Server) handleProxySessionsClear(w http.ResponseWriter, r *http.Request
 	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
+func (s *Server) handleProxyReplay(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	defer r.Body.Close()
+
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	var req proxy.ReplayRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	sess, err := s.proxyServer.Replay(r.Context(), req)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	Log.Add("proxy replay", fmt.Sprintf("%s %s -> %d (%dms)", sess.Method, sess.URL, sess.StatusCode, sess.DurationMs), nil, 0)
+	writeJSON(w, sess)
+}
+
 func (s *Server) handleProxyRules(w http.ResponseWriter, r *http.Request) {
 	if s.proxyServer == nil {
 		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
