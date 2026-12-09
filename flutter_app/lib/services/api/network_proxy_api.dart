@@ -303,6 +303,7 @@ mixin NetworkProxyApi on ApiBase {
     String host,
     int port, {
     bool useReverse = false,
+    String? deviceName,
   }) async {
     final response = await dio.post(
       '/api/proxy/adb/set',
@@ -311,6 +312,8 @@ mixin NetworkProxyApi on ApiBase {
         'host': host,
         'port': port,
         'useReverse': useReverse,
+        if (deviceName != null && deviceName.isNotEmpty)
+          'deviceName': deviceName,
       },
     );
     throwIfNotOk(response);

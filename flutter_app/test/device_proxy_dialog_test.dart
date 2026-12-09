@@ -94,6 +94,7 @@ class _FakeProxyApiClient extends ApiClient {
     String host,
     int port, {
     bool useReverse = false,
+    String? deviceName,
   }) async {
     setCalls.add(
       _SetProxyCall(
@@ -612,6 +613,38 @@ void main() {
       );
 
       expect(matched.map((e) => e.stableSerial).toList(), ['USB_1', 'WIFI_1']);
+    });
+
+    test(
+        'collectWifiDeviceIpLabels resolves model/alias via stable hardware serial for wireless ADB devices',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final provider = await _createProviderWithDevices(
+        db,
+        [
+          Device(
+            serial: '192.168.1.55:5555',
+            hardwareSerial: 'HW_XIAOMI_14',
+            state: 'device',
+            model: 'Xiaomi 14',
+            brand: 'Xiaomi',
+            transport: 'wifi',
+          ),
+          Device(
+            serial: 'USB_SER_1',
+            hardwareSerial: 'USB_SER_1',
+            state: 'device',
+            model: 'Pixel 8',
+            brand: 'Google',
+            transport: 'usb',
+          ),
+        ],
+      );
+      addTearDown(provider.dispose);
+
+      final labels = collectWifiDeviceIpLabels(provider);
+      expect(labels, {'192.168.1.55': 'Xiaomi 14'});
     });
   });
 }

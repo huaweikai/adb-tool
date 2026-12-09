@@ -236,5 +236,152 @@ void main() {
       );
       expect(byHostAndExclude.map((e) => e.id).toList(), ['ok']);
     });
+
+    test('groups and filters by client source (USB, Wi-Fi IP, Local, Replay)',
+        () {
+      const multiDeviceSessions = [
+        ProxySession(
+          id: 'u1',
+          timestamp: 1,
+          method: 'GET',
+          url: 'https://api.example.com/a',
+          host: 'api.example.com',
+          path: '/a',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 10,
+          reqHeaders: {},
+          reqBody: '',
+          reqSize: 0,
+          respHeaders: {},
+          respBody: '',
+          respSize: 0,
+          isMocked: false,
+          clientIP: '127.0.0.1:50001',
+          clientId: 'usb:SER_1',
+          clientName: 'Pixel 8',
+        ),
+        ProxySession(
+          id: 'w1',
+          timestamp: 2,
+          method: 'GET',
+          url: 'https://api.example.com/b',
+          host: 'api.example.com',
+          path: '/b',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 12,
+          reqHeaders: {},
+          reqBody: '',
+          reqSize: 0,
+          respHeaders: {},
+          respBody: '',
+          respSize: 0,
+          isMocked: false,
+          clientIP: '192.168.1.55:51001',
+        ),
+        ProxySession(
+          id: 'w2',
+          timestamp: 3,
+          method: 'POST',
+          url: 'https://api.example.com/c',
+          host: 'api.example.com',
+          path: '/c',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 15,
+          reqHeaders: {},
+          reqBody: '',
+          reqSize: 0,
+          respHeaders: {},
+          respBody: '',
+          respSize: 0,
+          isMocked: false,
+          clientIP: '192.168.1.55:59999',
+        ),
+        ProxySession(
+          id: 'l1',
+          timestamp: 4,
+          method: 'GET',
+          url: 'https://www.example.com/',
+          host: 'www.example.com',
+          path: '/',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 20,
+          reqHeaders: {},
+          reqBody: '',
+          reqSize: 0,
+          respHeaders: {},
+          respBody: '',
+          respSize: 0,
+          isMocked: false,
+          clientIP: '127.0.0.1:61234',
+        ),
+      ];
+
+      final options = collectClientSourceOptions(
+        multiDeviceSessions,
+        wifiIpLabels: const {'192.168.1.55': 'Xiaomi 14'},
+        localLabel: 'Local PC',
+      );
+      expect(options.length, 3);
+      // Same Wi-Fi IP with two different ephemeral ports should merge into 1 option with count 2
+      expect(options.first.id, 'ip:192.168.1.55');
+      expect(options.first.count, 2);
+      expect(options.first.label, 'Xiaomi 14 (192.168.1.55)');
+
+      final onlyPixel = filterProxySessions(
+        multiDeviceSessions,
+        const ProxySessionFilterConfig(clientFilter: 'usb:SER_1'),
+      );
+      expect(onlyPixel.map((e) => e.id).toList(), ['u1']);
+
+      final byDeviceQuery = filterProxySessions(
+        multiDeviceSessions,
+        const ProxySessionFilterConfig(
+          query: 'device:xiaomi',
+          wifiIpLabels: {'192.168.1.55': 'Xiaomi 14'},
+        ),
+      );
+      expect(byDeviceQuery.map((e) => e.id).toList(), ['w1', 'w2']);
+
+      final byLocalizedLabel = filterProxySessions(
+        multiDeviceSessions,
+        const ProxySessionFilterConfig(
+          query: 'device:本机',
+          localLabel: '本机',
+        ),
+      );
+      expect(byLocalizedLabel.map((e) => e.id).toList(), ['l1']);
+
+      final byMultiDeviceOr = filterProxySessions(
+        multiDeviceSessions,
+        const ProxySessionFilterConfig(
+          query: 'device:pixel,local',
+        ),
+      );
+      expect(byMultiDeviceOr.map((e) => e.id).toList(), ['u1', 'l1']);
+
+      expect(
+        formatClientFilterFallbackLabel('usb:SER_1'),
+        'SER_1',
+      );
+      expect(
+        formatClientFilterFallbackLabel(
+          'ip:192.168.1.55',
+          wifiIpLabels: const {'192.168.1.55': 'Xiaomi 14'},
+        ),
+        'Xiaomi 14 (192.168.1.55)',
+      );
+      expect(
+        formatClientFilterFallbackLabel('local', localLabel: '本机'),
+        '本机',
+      );
+    });
   });
 }

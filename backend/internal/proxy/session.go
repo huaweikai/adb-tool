@@ -26,9 +26,11 @@ type ProxySession struct {
 	RespBody         string            `json:"respBody"`
 	RespBodyEncoding string            `json:"respBodyEncoding,omitempty"`
 	RespSize         int64             `json:"respSize"`
-	IsMocked    bool              `json:"isMocked"`
-	MatchedRule string            `json:"matchedRule,omitempty"`
-	ClientIP    string            `json:"clientIP"`
+	IsMocked         bool              `json:"isMocked"`
+	MatchedRule      string            `json:"matchedRule,omitempty"`
+	ClientIP         string            `json:"clientIP"`
+	ClientID         string            `json:"clientId,omitempty"`
+	ClientName       string            `json:"clientName,omitempty"`
 }
 
 // SessionStore maintains an in-memory buffer of captured sessions and fan-out notifications.

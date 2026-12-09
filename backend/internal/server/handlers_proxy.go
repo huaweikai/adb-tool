@@ -600,6 +600,7 @@ func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Serial     string `json:"serial"`
+		DeviceName string `json:"deviceName"`
 		Host       string `json:"host"`
 		Port       int    `json:"port"`
 		UseReverse bool   `json:"useReverse"`
@@ -609,6 +610,7 @@ func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Serial = strings.TrimSpace(req.Serial)
+	req.DeviceName = strings.TrimSpace(req.DeviceName)
 	req.Host = strings.TrimSpace(req.Host)
 	if req.UseReverse && req.Host == "" {
 		req.Host = "127.0.0.1"
@@ -619,8 +621,19 @@ func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.UseReverse || req.Host == "127.0.0.1" {
-		tcpSpec := fmt.Sprintf("tcp:%d", req.Port)
-		if out, err := s.adb.runRawContext(r.Context(), "-s", req.Serial, "reverse", tcpSpec, tcpSpec); err != nil {
+		deviceTcpSpec := fmt.Sprintf("tcp:%d", req.Port)
+		hostTcpSpec := deviceTcpSpec
+		createdRelay := false
+		if s.proxyServer != nil && s.proxyServer.IsRunning() {
+			if relayPort, created, rErr := s.proxyServer.EnsureDeviceRelay(req.Serial, req.DeviceName); rErr == nil && relayPort > 0 {
+				hostTcpSpec = fmt.Sprintf("tcp:%d", relayPort)
+				createdRelay = created
+			}
+		}
+		if out, err := s.adb.runRawContext(r.Context(), "-s", req.Serial, "reverse", deviceTcpSpec, hostTcpSpec); err != nil {
+			if createdRelay && s.proxyServer != nil {
+				s.proxyServer.ReleaseDeviceRelay(req.Serial)
+			}
 			writeAPIError(w, http.StatusInternalServerError, fmt.Sprintf("adb reverse error: %v (out: %s)", err, out))
 			return
 		}
@@ -661,8 +674,11 @@ func (s *Server) handleProxyAdbClear(w http.ResponseWriter, r *http.Request) {
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "http_proxy")
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "global_http_proxy_host")
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "global_http_proxy_port")
-	if s.proxyServer != nil && s.proxyServer.Port() > 0 {
-		_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "reverse", "--remove", fmt.Sprintf("tcp:%d", s.proxyServer.Port()))
+	if s.proxyServer != nil {
+		s.proxyServer.ReleaseDeviceRelay(req.Serial)
+		if s.proxyServer.Port() > 0 {
+			_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "reverse", "--remove", fmt.Sprintf("tcp:%d", s.proxyServer.Port()))
+		}
 	}
 
 	Log.Add("adb proxy cleared", fmt.Sprintf("device=%s", req.Serial), nil, 0)

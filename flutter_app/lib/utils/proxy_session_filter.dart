@@ -102,9 +102,180 @@ bool isStaticAssetSession(ProxySession session) {
   return false;
 }
 
+/// Extracts the raw IP address (without ephemeral TCP port) from a `clientIP` string.
+String extractClientIpHost(String rawClientIp) {
+  final s = rawClientIp.trim();
+  if (s.isEmpty) return '';
+  if (s.startsWith('[')) {
+    final end = s.indexOf(']');
+    if (end > 1) return s.substring(1, end);
+  }
+  final colon = s.lastIndexOf(':');
+  // Strip `:port` for IPv4 or host:port (avoid splitting bare IPv6 without brackets)
+  if (colon > 0 && s.indexOf(':') == colon) {
+    return s.substring(0, colon);
+  }
+  return s;
+}
+
+/// Returns a stable source identifier for grouping and filtering requests by origin:
+/// - `"usb:<serial>"` for per-device USB reverse relays
+/// - `"local"` for local desktop browser/apps (127.0.0.1 / ::1)
+/// - `"replay"` for replayed requests
+/// - `"ip:<lanIp>"` for Wi-Fi / LAN mobile devices (without ephemeral port)
+String resolveSessionClientId(ProxySession session) {
+  final explicit = session.clientId.trim();
+  if (explicit.isNotEmpty) return explicit;
+
+  final raw = session.clientIP.trim();
+  if (raw.isEmpty) return '';
+  final lower = raw.toLowerCase();
+  if (lower == 'replay') return 'replay';
+  if (lower == 'har import') return 'har';
+
+  final ip = extractClientIpHost(raw).toLowerCase();
+  if (ip == '127.0.0.1' || ip == '::1' || ip == 'localhost') {
+    return 'local';
+  }
+  return 'ip:$ip';
+}
+
+/// Source kind for choosing icons in the UI.
+enum ClientSourceKind { usb, wifi, local, replay, other }
+
+ClientSourceKind clientSourceKindForId(String clientId) {
+  if (clientId.startsWith('usb:')) return ClientSourceKind.usb;
+  if (clientId.startsWith('ip:')) return ClientSourceKind.wifi;
+  if (clientId == 'local') return ClientSourceKind.local;
+  if (clientId == 'replay') return ClientSourceKind.replay;
+  return ClientSourceKind.other;
+}
+
+/// Returns a human-friendly source label for a session.
+/// [wifiIpLabels] optionally maps LAN IPs (e.g. from wireless ADB devices) to device names.
+String resolveSessionClientLabel(
+  ProxySession session, {
+  Map<String, String> wifiIpLabels = const {},
+  String localLabel = 'Local',
+  String replayLabel = 'Replay',
+}) {
+  final id = resolveSessionClientId(session);
+  if (id.isEmpty) return '';
+  if (id == 'local') return localLabel;
+  if (id == 'replay') return replayLabel;
+  if (id == 'har') return 'HAR';
+
+  if (id.startsWith('usb:')) {
+    if (session.clientName.trim().isNotEmpty) {
+      return session.clientName.trim();
+    }
+    return id.substring(4);
+  }
+
+  if (id.startsWith('ip:')) {
+    final ip = id.substring(3);
+    final mapped = wifiIpLabels[ip];
+    if (mapped != null && mapped.isNotEmpty) {
+      return '$mapped ($ip)';
+    }
+    if (session.clientName.trim().isNotEmpty && session.clientName.trim() != ip) {
+      return '${session.clientName.trim()} ($ip)';
+    }
+    return ip;
+  }
+
+  return session.clientName.trim().isNotEmpty
+      ? session.clientName.trim()
+      : session.clientIP;
+}
+
+/// Formats a user-friendly fallback label for an active [_clientFilter] ID when
+/// no session from that source is currently present in the buffer.
+String formatClientFilterFallbackLabel(
+  String clientId, {
+  Map<String, String> wifiIpLabels = const {},
+  String localLabel = 'Local',
+  String replayLabel = 'Replay',
+}) {
+  final id = clientId.trim();
+  if (id.isEmpty) return '';
+  if (id == 'local') return localLabel;
+  if (id == 'replay') return replayLabel;
+  if (id == 'har') return 'HAR';
+  if (id.startsWith('usb:')) return id.substring(4);
+  if (id.startsWith('ip:')) {
+    final ip = id.substring(3);
+    final mapped = wifiIpLabels[ip];
+    if (mapped != null && mapped.isNotEmpty) {
+      return '$mapped ($ip)';
+    }
+    return ip;
+  }
+  return id;
+}
+
+class ClientSourceOption {
+  final String id;
+  final String label;
+  final int count;
+  final ClientSourceKind kind;
+
+  const ClientSourceOption({
+    required this.id,
+    required this.label,
+    required this.count,
+    required this.kind,
+  });
+}
+
+/// Aggregates distinct request sources from [sessions] with counts, sorted by count descending.
+List<ClientSourceOption> collectClientSourceOptions(
+  List<ProxySession> sessions, {
+  Map<String, String> wifiIpLabels = const {},
+  String localLabel = 'Local',
+  String replayLabel = 'Replay',
+}) {
+  final counts = <String, int>{};
+  final labels = <String, String>{};
+  for (final s in sessions) {
+    final id = resolveSessionClientId(s);
+    if (id.isEmpty) continue;
+    counts[id] = (counts[id] ?? 0) + 1;
+    labels.putIfAbsent(
+      id,
+      () => resolveSessionClientLabel(
+        s,
+        wifiIpLabels: wifiIpLabels,
+        localLabel: localLabel,
+        replayLabel: replayLabel,
+      ),
+    );
+  }
+  final list = counts.entries
+      .map(
+        (e) => ClientSourceOption(
+          id: e.key,
+          label: labels[e.key] ?? e.key,
+          count: e.value,
+          kind: clientSourceKindForId(e.key),
+        ),
+      )
+      .toList();
+  list.sort((a, b) {
+    final cmp = b.count.compareTo(a.count);
+    if (cmp != 0) return cmp;
+    return a.label.compareTo(b.label);
+  });
+  return list;
+}
+
 class ProxySessionFilterConfig {
   final String query;
   final String methodFilter;
+  final String clientFilter;
+  final Map<String, String> wifiIpLabels;
+  final String localLabel;
+  final String replayLabel;
   final bool onlyMocked;
   final bool hideTunnels;
   final bool onlyErrors;
@@ -115,6 +286,10 @@ class ProxySessionFilterConfig {
   const ProxySessionFilterConfig({
     this.query = '',
     this.methodFilter = '',
+    this.clientFilter = '',
+    this.wifiIpLabels = const {},
+    this.localLabel = 'Local',
+    this.replayLabel = 'Replay',
     this.onlyMocked = false,
     this.hideTunnels = false,
     this.onlyErrors = false,
@@ -142,7 +317,11 @@ bool _matchesStatusExpr(int statusCode, String expr) {
   return false;
 }
 
-bool _matchesSingleToken(ProxySession s, String rawToken) {
+bool _matchesSingleToken(
+  ProxySession s,
+  String rawToken,
+  ProxySessionFilterConfig config,
+) {
   bool negate = false;
   var token = rawToken;
   if (token.startsWith('-') && token.length > 1) {
@@ -174,6 +353,26 @@ bool _matchesSingleToken(ProxySession s, String rawToken) {
       case 'h':
         final host = extractSessionHost(s);
         matched = host.contains(value);
+        break;
+      case 'client':
+      case 'device':
+      case 'from':
+        final cid = resolveSessionClientId(s).toLowerCase();
+        final cname = resolveSessionClientLabel(
+          s,
+          wifiIpLabels: config.wifiIpLabels,
+          localLabel: config.localLabel,
+          replayLabel: config.replayLabel,
+        ).toLowerCase();
+        final rawIp = s.clientIP.toLowerCase();
+        final terms = value
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty);
+        matched = terms.any(
+          (term) =>
+              cid.contains(term) || cname.contains(term) || rawIp.contains(term),
+        );
         break;
       default:
         matched = _matchesPlainKeyword(s, token);
@@ -211,11 +410,15 @@ List<ProxySession> filterProxySessions(
       .where((t) => t.isNotEmpty)
       .toList();
   final methodFilter = config.methodFilter.trim().toUpperCase();
+  final clientFilter = config.clientFilter.trim();
   final hasFocus = config.focusedHosts.isNotEmpty;
   final hasIgnore = config.ignoredHosts.isNotEmpty;
 
   return sessions.where((s) {
     if (methodFilter.isNotEmpty && s.method.toUpperCase() != methodFilter) {
+      return false;
+    }
+    if (clientFilter.isNotEmpty && resolveSessionClientId(s) != clientFilter) {
       return false;
     }
     if (config.onlyMocked && !s.isMocked) return false;
@@ -231,7 +434,7 @@ List<ProxySession> filterProxySessions(
 
     if (tokens.isEmpty) return true;
     for (final token in tokens) {
-      if (!_matchesSingleToken(s, token)) return false;
+      if (!_matchesSingleToken(s, token, config)) return false;
     }
     return true;
   }).toList();

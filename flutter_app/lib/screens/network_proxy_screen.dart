@@ -45,6 +45,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _hasImportedSessions = false;
   String _searchFilter = '';
   String _methodFilter = '';
+  String _clientFilter = '';
   bool _onlyMocked = false;
   bool _hideTunnels = false;
   bool _onlyErrors = false;
@@ -892,6 +893,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           _sessions = _sessions.sublist(0, 1000);
         }
         if (imported.isNotEmpty) {
+          _clientFilter = '';
           _selectedSession = imported.first;
         }
       });
@@ -919,6 +921,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       await _api.clearProxySessions();
       setState(() {
         _hasImportedSessions = false;
+        _clientFilter = '';
         _sessions.clear();
         _selectedSession = null;
       });
@@ -2202,6 +2205,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
     final host = extractSessionHost(session);
     final isFocused = host.isNotEmpty && _focusedHosts.contains(host);
+    final clientId = resolveSessionClientId(session);
+    final isFilteredClient = clientId.isNotEmpty && _clientFilter == clientId;
     final isTunnel = session.method.toUpperCase() == 'CONNECT';
 
     final selected = await showMenu<String>(
@@ -2211,6 +2216,24 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         Offset.zero & overlay.size,
       ),
       items: [
+        if (clientId.isNotEmpty)
+          PopupMenuItem(
+            value: isFilteredClient ? 'clear_client' : 'filter_client',
+            child: Row(
+              children: [
+                Icon(
+                  _clientSourceIcon(clientSourceKindForId(clientId)),
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  isFilteredClient
+                      ? tr('networkProxy.showAllClients')
+                      : tr('networkProxy.filterOnlyThisClient'),
+                ),
+              ],
+            ),
+          ),
         if (host.isNotEmpty)
           PopupMenuItem(
             value: isFocused ? 'unfocus' : 'focus',
@@ -2328,6 +2351,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
     if (selected == null || !mounted) return;
     switch (selected) {
+      case 'filter_client':
+        setState(() => _clientFilter = clientId);
+        break;
+      case 'clear_client':
+        setState(() => _clientFilter = '');
+        break;
       case 'focus':
         setState(() {
           _ignoredHosts.remove(host);
@@ -2390,6 +2419,25 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     return null;
   }
 
+  IconData _clientSourceIcon(ClientSourceKind kind) {
+    switch (kind) {
+      case ClientSourceKind.usb:
+        return Icons.smartphone;
+      case ClientSourceKind.wifi:
+        return Icons.wifi;
+      case ClientSourceKind.local:
+        return Icons.computer;
+      case ClientSourceKind.replay:
+        return Icons.replay;
+      case ClientSourceKind.other:
+        return Icons.devices_outlined;
+    }
+  }
+
+  Map<String, String> _collectWifiDeviceIpLabels(DeviceProvider provider) {
+    return collectWifiDeviceIpLabels(provider);
+  }
+
   Color _getStatusColor(int code) {
     final semantic = AppSemanticColors.of(context);
     if (code >= 200 && code < 300) return semantic.success;
@@ -2434,6 +2482,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       'method:post',
       'status:4xx',
       'status:5xx',
+      'device:local',
       'host:api.',
       '-qr_code',
     ];
@@ -2613,11 +2662,30 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       }
     }
 
+    final wifiIpLabels = _collectWifiDeviceIpLabels(deviceProvider);
+    final localLabel = tr('networkProxy.clientLocal');
+    final replayLabel = tr('networkProxy.clientReplay');
+    final clientSourceOptions = collectClientSourceOptions(
+      _sessions,
+      wifiIpLabels: wifiIpLabels,
+      localLabel: localLabel,
+      replayLabel: replayLabel,
+    );
+    final activeClientOption = _clientFilter.isEmpty
+        ? null
+        : clientSourceOptions
+            .where((o) => o.id == _clientFilter)
+            .firstOrNull;
+
     final filteredSessions = filterProxySessions(
       _sessions,
       ProxySessionFilterConfig(
         query: _searchFilter,
         methodFilter: _methodFilter,
+        clientFilter: _clientFilter,
+        wifiIpLabels: wifiIpLabels,
+        localLabel: localLabel,
+        replayLabel: replayLabel,
         onlyMocked: _onlyMocked,
         hideTunnels: _hideTunnels,
         onlyErrors: _onlyErrors,
@@ -3022,9 +3090,147 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     ),
                   ),
                 );
+                final clientActive = _clientFilter.isNotEmpty;
+                final clientAccent = clientActive
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.onSurfaceVariant;
+                final clientSelector = PopupMenuButton<String>(
+                  key: const ValueKey('proxy_client_filter_btn'),
+                  tooltip: tr('networkProxy.clientAll'),
+                  initialValue: _clientFilter,
+                  onSelected: (val) => setState(() => _clientFilter = val),
+                  itemBuilder: (_) => [
+                    PopupMenuItem<String>(
+                      value: '',
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            child: _clientFilter.isEmpty
+                                ? Icon(
+                                    Icons.check,
+                                    size: 15,
+                                    color: theme.colorScheme.primary,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(tr('networkProxy.clientAll')),
+                        ],
+                      ),
+                    ),
+                    if (clientSourceOptions.isNotEmpty)
+                      const PopupMenuDivider(height: 8),
+                    ...clientSourceOptions.map(
+                      (opt) => PopupMenuItem<String>(
+                        value: opt.id,
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 18,
+                              child: _clientFilter == opt.id
+                                  ? Icon(
+                                      Icons.check,
+                                      size: 15,
+                                      color: theme.colorScheme.primary,
+                                    )
+                                  : Icon(
+                                      _clientSourceIcon(opt.kind),
+                                      size: 15,
+                                      color: theme.hintColor,
+                                    ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                opt.label,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '(${opt.count})',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: theme.hintColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  child: Container(
+                    height: 36,
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: clientActive
+                          ? clientAccent.withValues(alpha: 0.12)
+                          : theme.cardColor,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: clientActive
+                            ? clientAccent.withValues(alpha: 0.55)
+                            : theme.dividerColor.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          activeClientOption != null
+                              ? _clientSourceIcon(activeClientOption.kind)
+                              : (clientActive
+                                  ? _clientSourceIcon(
+                                      clientSourceKindForId(_clientFilter),
+                                    )
+                                  : Icons.devices_outlined),
+                          size: 15,
+                          color: clientAccent,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            activeClientOption != null
+                                ? activeClientOption.label
+                                : (clientActive
+                                    ? formatClientFilterFallbackLabel(
+                                        _clientFilter,
+                                        wifiIpLabels: wifiIpLabels,
+                                        localLabel: localLabel,
+                                        replayLabel: replayLabel,
+                                      )
+                                    : tr('networkProxy.clientAll')),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: clientActive
+                                  ? FontWeight.bold
+                                  : FontWeight.w500,
+                              color: clientAccent,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.arrow_drop_down,
+                          size: 18,
+                          color: clientAccent,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+                final showClientInline = constraints.maxWidth >= 560;
                 final searchField = Row(
                   children: [
                     methodSelector,
+                    if (showClientInline) ...[
+                      const SizedBox(width: 6),
+                      clientSelector,
+                    ],
                     const SizedBox(width: 8),
                     Expanded(
                       child: SizedBox(
@@ -3078,6 +3284,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   ],
                 );
                 final filterChips = <Widget>[
+                  if (!showClientInline) clientSelector,
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -3336,6 +3543,15 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                               ? uri!.path
                               : session.url;
                           final host = uri?.host ?? '';
+                          final sourceLabel = resolveSessionClientLabel(
+                            session,
+                            wifiIpLabels: wifiIpLabels,
+                            localLabel: localLabel,
+                            replayLabel: replayLabel,
+                          );
+                          final sourceKind = clientSourceKindForId(
+                            resolveSessionClientId(session),
+                          );
 
                           return GestureDetector(
                             onSecondaryTapDown: (details) =>
@@ -3487,15 +3703,55 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  if (host.isNotEmpty)
-                                    Text(
-                                      host,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: theme.hintColor,
-                                      ),
+                                  if (host.isNotEmpty || sourceLabel.isNotEmpty)
+                                    Row(
+                                      children: [
+                                        if (host.isNotEmpty)
+                                          Expanded(
+                                            child: Text(
+                                              host,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: theme.hintColor,
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          const Spacer(),
+                                        if (sourceLabel.isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 130,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  _clientSourceIcon(sourceKind),
+                                                  size: 11,
+                                                  color: theme.hintColor,
+                                                ),
+                                                const SizedBox(width: 3),
+                                                Flexible(
+                                                  child: Text(
+                                                    sourceLabel,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      color: theme.hintColor,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                 ],
                               ),
@@ -3700,11 +3956,25 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   icon: Icons.upload_outlined,
                   label: _formatSize(session.requestSize),
                 ),
-              if (session.clientIp.isNotEmpty)
-                _buildMetaChip(
-                  context,
-                  icon: Icons.devices_outlined,
-                  label: session.clientIp,
+              if (session.clientIp.isNotEmpty || session.clientId.isNotEmpty)
+                Builder(
+                  builder: (ctx) {
+                    final dp = ctx.read<DeviceProvider>();
+                    final label = resolveSessionClientLabel(
+                      session,
+                      wifiIpLabels: _collectWifiDeviceIpLabels(dp),
+                      localLabel: tr('networkProxy.clientLocal'),
+                      replayLabel: tr('networkProxy.clientReplay'),
+                    );
+                    final kind = clientSourceKindForId(
+                      resolveSessionClientId(session),
+                    );
+                    return _buildMetaChip(
+                      ctx,
+                      icon: _clientSourceIcon(kind),
+                      label: label.isNotEmpty ? label : session.clientIp,
+                    );
+                  },
                 ),
               IconButton(
                 tooltip: tr('networkProxy.copy'),

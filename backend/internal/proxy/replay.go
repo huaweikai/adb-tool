@@ -148,6 +148,8 @@ func (s *Server) Replay(ctx context.Context, req ReplayRequest) (*ProxySession, 
 			RespSize:    int64(len(err.Error())),
 			IsMocked:    false,
 			ClientIP:    "Replay",
+			ClientID:    "replay",
+			ClientName:  "Replay",
 		}
 		s.sessionBuf.Add(sess)
 		return sess, nil
@@ -194,6 +196,8 @@ func (s *Server) Replay(ctx context.Context, req ReplayRequest) (*ProxySession, 
 		RespSize:         int64(len(respBytes)),
 		IsMocked:         false,
 		ClientIP:         "Replay",
+		ClientID:         "replay",
+		ClientName:       "Replay",
 	}
 	s.sessionBuf.Add(sess)
 	return sess, nil

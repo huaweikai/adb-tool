@@ -6,6 +6,7 @@ import '../i18n.dart';
 import '../models/device.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
+import '../utils/proxy_session_filter.dart';
 
 /// Deduplicated online Android device entry for ADB HTTP proxy management.
 class AndroidProxyTarget {
@@ -107,6 +108,30 @@ List<AndroidProxyTarget> collectOnlineAndroidProxyTargets(
     );
   }
   return result;
+}
+
+/// Maps LAN IPv4 addresses of connected wireless ADB devices to their friendly display names.
+/// Uses `stableIdentityFor(d)` (hardware serial) so saved aliases and model names resolve properly.
+Map<String, String> collectWifiDeviceIpLabels(DeviceProvider provider) {
+  final map = <String, String>{};
+  final ipv4Pattern = RegExp(r'^\d+\.\d+\.\d+\.\d+$');
+  for (final d in provider.devices) {
+    final ip = extractClientIpHost(d.serial);
+    if (!ip.contains('.') || !ipv4Pattern.hasMatch(ip)) continue;
+
+    final stableId = stableIdentityFor(d);
+    final resolved = provider.displayNameFor(stableId)?.trim() ?? '';
+    String label = resolved;
+    if (label.isEmpty || label == stableId || label == d.serial) {
+      if (d.displayName.isNotEmpty && d.displayName != d.serial) {
+        label = d.displayName;
+      }
+    }
+    if (label.isNotEmpty && label != d.serial && label != ip) {
+      map[ip] = label;
+    }
+  }
+  return map;
 }
 
 Future<void> showDeviceProxyDialog(
@@ -237,6 +262,7 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
           '127.0.0.1',
           port,
           useReverse: true,
+          deviceName: target.displayName,
         );
         return '127.0.0.1:$port';
       } catch (_) {

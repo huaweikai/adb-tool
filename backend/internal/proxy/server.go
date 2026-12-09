@@ -30,6 +30,7 @@ type Server struct {
 	ruleStore        *RuleStore
 	passthroughStore *PassthroughStore
 	sysProxy         *SystemProxyManager
+	relayMgr         *DeviceRelayManager
 	sessionBuf       *SessionStore
 	port             int
 	mitmProxy  *mitmproxy.Proxy
@@ -82,6 +83,7 @@ func NewServer(cfg Config) (*Server, error) {
 	ruleStore := NewRuleStore(cfg.StorageDir)
 	passthroughStore := NewPassthroughStore(cfg.StorageDir)
 	sysProxy := NewSystemProxyManager(cfg.StorageDir)
+	relayMgr := NewDeviceRelayManager()
 	sessionBuf := NewSessionStore(cfg.MaxHistory)
 
 	srv := &Server{
@@ -89,6 +91,7 @@ func NewServer(cfg Config) (*Server, error) {
 		ruleStore:        ruleStore,
 		passthroughStore: passthroughStore,
 		sysProxy:         sysProxy,
+		relayMgr:         relayMgr,
 		sessionBuf:       sessionBuf,
 		port:             cfg.Port,
 	}
@@ -530,6 +533,9 @@ func (s *Server) Start(port int) error {
 	s.ca = NewCAFromCert(&cert)
 	s.mitmProxy = p
 	s.port = port
+	if s.relayMgr != nil {
+		s.relayMgr.UpdateTargetPort(port)
+	}
 	atomic.StoreInt32(&s.running, 1)
 
 	startErrCh := make(chan error, 1)
@@ -573,6 +579,35 @@ func (s *Server) Stop() error {
 		}
 	}
 	return err
+}
+
+// Close stops the proxy server, restores system proxy, and closes all per-device relay listeners.
+func (s *Server) Close() error {
+	err := s.Stop()
+	if s.relayMgr != nil {
+		s.relayMgr.CloseAll()
+	}
+	return err
+}
+
+// EnsureDeviceRelay allocates a per-device loopback relay port pointing at the running proxy.
+// The boolean indicates whether a new relay listener was allocated by this call.
+func (s *Server) EnsureDeviceRelay(serial, displayName string) (int, bool, error) {
+	if s.relayMgr == nil {
+		return 0, false, fmt.Errorf("device relay manager not initialized")
+	}
+	port := s.Port()
+	if port <= 0 {
+		return 0, false, fmt.Errorf("proxy server is not running")
+	}
+	return s.relayMgr.EnsureRelay(serial, displayName, port)
+}
+
+// ReleaseDeviceRelay stops the dedicated loopback relay listener for [serial].
+func (s *Server) ReleaseDeviceRelay(serial string) {
+	if s.relayMgr != nil {
+		s.relayMgr.Release(serial)
+	}
 }
 
 func (s *Server) stopLocked() error {
@@ -1022,27 +1057,31 @@ func (a *proxyAddon) flowToSession(f *mitmproxy.Flow, isMocked bool, matchedRule
 		duration = 0
 	}
 
+	clientID, clientName := ClassifyClientOrigin(clientIP, a.server.relayMgr)
+
 	return &ProxySession{
-		ID:          f.Id.String(),
-		Timestamp:   f.StartTime.UnixMilli(),
-		Method:      f.Request.Method,
-		URL:         f.Request.URL.String(),
-		Host:        f.Request.URL.Host,
-		Path:        f.Request.URL.Path,
-		Scheme:      scheme,
-		StatusCode:  statusCode,
-		StatusText:  statusText,
-		DurationMs:  int64(duration),
-		ReqHeaders:  reqHeaders,
-		ReqBody:     reqBody,
-		ReqSize:     int64(len(f.Request.Body)),
+		ID:               f.Id.String(),
+		Timestamp:        f.StartTime.UnixMilli(),
+		Method:           f.Request.Method,
+		URL:              f.Request.URL.String(),
+		Host:             f.Request.URL.Host,
+		Path:             f.Request.URL.Path,
+		Scheme:           scheme,
+		StatusCode:       statusCode,
+		StatusText:       statusText,
+		DurationMs:       int64(duration),
+		ReqHeaders:       reqHeaders,
+		ReqBody:          reqBody,
+		ReqSize:          int64(len(f.Request.Body)),
 		RespHeaders:      respHeaders,
 		RespBody:         respBody,
 		RespBodyEncoding: respBodyEncoding,
 		RespSize:         int64(respSize),
-		IsMocked:    isMocked,
-		MatchedRule: matchedRule,
-		ClientIP:    clientIP,
+		IsMocked:         isMocked,
+		MatchedRule:      matchedRule,
+		ClientIP:         clientIP,
+		ClientID:         clientID,
+		ClientName:       clientName,
 	}
 }
 

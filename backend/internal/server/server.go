@@ -291,7 +291,7 @@ func (s *Server) Close() {
 			s.imageValidator = nil
 		}
 		if s.proxyServer != nil {
-			_ = s.proxyServer.Stop()
+			_ = s.proxyServer.Close()
 		}
 	})
 }

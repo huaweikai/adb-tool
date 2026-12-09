@@ -19,6 +19,8 @@ class ProxySession {
   final bool isMocked;
   final String? matchedRule;
   final String clientIP;
+  final String clientId;
+  final String clientName;
 
   const ProxySession({
     required this.id,
@@ -41,6 +43,8 @@ class ProxySession {
     required this.isMocked,
     this.matchedRule,
     required this.clientIP,
+    this.clientId = '',
+    this.clientName = '',
   });
 
   factory ProxySession.fromJson(Map<String, dynamic> json) {
@@ -79,6 +83,8 @@ class ProxySession {
       isMocked: json['isMocked'] as bool? ?? false,
       matchedRule: json['matchedRule'] as String?,
       clientIP: json['clientIP'] as String? ?? '',
+      clientId: json['clientId'] as String? ?? '',
+      clientName: json['clientName'] as String? ?? '',
     );
   }
 

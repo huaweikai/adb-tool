@@ -197,6 +197,8 @@ String exportSessionsToHarJson(
         if (s.matchedRule != null && s.matchedRule!.isNotEmpty)
           'matchedRule': s.matchedRule,
         if (s.clientIP.isNotEmpty) 'clientIP': s.clientIP,
+        if (s.clientId.isNotEmpty) 'clientId': s.clientId,
+        if (s.clientName.isNotEmpty) 'clientName': s.clientName,
       },
     });
   }
@@ -338,6 +340,8 @@ List<ProxySession> importSessionsFromHarJson(String rawJson) {
         isMocked: meta['isMocked'] == true,
         matchedRule: meta['matchedRule']?.toString(),
         clientIP: meta['clientIP']?.toString() ?? 'HAR import',
+        clientId: meta['clientId']?.toString() ?? '',
+        clientName: meta['clientName']?.toString() ?? '',
       ),
     );
   }
