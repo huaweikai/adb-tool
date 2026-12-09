@@ -454,11 +454,15 @@ func TestProxyHandlerThrottle(t *testing.T) {
 		t.Fatalf("unexpected saved throttle profile: %+v", got)
 	}
 
-	// GET /api/proxy/status embeds active throttle profile
+	// GET /api/proxy/status embeds active throttle profile and stats
+	s.proxyServer.Throttle().RecordMatch()
+	s.proxyServer.Throttle().RecordDrop()
 	wStatus := httptest.NewRecorder()
 	s.handleProxyStatus(wStatus, httptest.NewRequest(http.MethodGet, "/api/proxy/status", nil))
-	if wStatus.Code != http.StatusOK || !strings.Contains(wStatus.Body.String(), `"preset":"elevator"`) {
-		t.Fatalf("expected status response to include throttle profile, got code=%d body=%s", wStatus.Code, wStatus.Body.String())
+	if wStatus.Code != http.StatusOK ||
+		!strings.Contains(wStatus.Body.String(), `"preset":"elevator"`) ||
+		!strings.Contains(wStatus.Body.String(), `"throttleStats":{"matched":1,"dropped":1}`) {
+		t.Fatalf("expected status response to include throttle profile and stats, got code=%d body=%s", wStatus.Code, wStatus.Body.String())
 	}
 
 	// PUT also updates throttle

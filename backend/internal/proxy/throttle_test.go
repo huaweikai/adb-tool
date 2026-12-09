@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -305,6 +306,7 @@ func TestThrottleLiveDisableUnblocksSleepAndReader(t *testing.T) {
 		2*1024,
 		context.Background(),
 		abortCh2,
+		nil,
 		func() { doneCalled = true },
 	)
 	go func() {
@@ -455,5 +457,118 @@ func TestThrottleAddonTimeoutCancelLargeUploadMockPrecedenceAndResponseDuration(
 	}
 	if got := addon.StreamResponseModifier(fRealStream, rawStream); got == rawStream {
 		t.Fatalf("expected StreamResponseModifier to wrap streaming response with throttledReader")
+	}
+}
+
+func TestThrottleBlackholeStatsWebSocketSharedBucketAndExcludeMode(t *testing.T) {
+	// 1. HostMode=exclude skips matching hosts and throttles everything else
+	excl := (ThrottleProfile{
+		Enabled:     true,
+		MinDelayMs:  200,
+		MaxDelayMs:  200,
+		HostPattern: "*.analytics.test, login.example.com",
+		HostMode:    "exclude",
+	}).Normalize()
+	if excl.HostMode != "exclude" {
+		t.Fatalf("expected hostMode=exclude, got %q", excl.HostMode)
+	}
+	if excl.Matches("local", "v1.analytics.test:443") {
+		t.Fatalf("expected excluded wildcard host not to match")
+	}
+	if excl.Matches("local", "login.example.com") {
+		t.Fatalf("expected excluded host not to match")
+	}
+	if !excl.Matches("local", "api.shop.com") {
+		t.Fatalf("expected non-excluded host to match")
+	}
+
+	// 2. Blackhole hang respects ctx cancel (returns false) and live disable (returns true)
+	store := NewThrottleStore(t.TempDir())
+	store.Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "custom",
+		DropRatePct: 100,
+		DropMode:    "blackhole",
+	})
+	if store.Get().DropMode != "blackhole" {
+		t.Fatalf("expected normalized DropMode=blackhole, got %q", store.Get().DropMode)
+	}
+	ctxCancel, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+	_, abortCh := store.GetWithSignal()
+	if hangUntilCancelOrAbort(ctxCancel, abortCh) {
+		t.Fatalf("expected blackhole hang to return false on client context cancel")
+	}
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		store.Set(ThrottleProfile{Enabled: false, Preset: "off"})
+	}()
+	if !hangUntilCancelOrAbort(context.Background(), abortCh) {
+		t.Fatalf("expected blackhole hang to return true when user disables throttle")
+	}
+
+	// 3. WebSocket upgrade handshake in Requestheaders honors offline 100% drop + updates stats
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "offline",
+		DropRatePct: 100,
+		DropMode:    "drop",
+	})
+	wsURL, _ := url.Parse("https://ws.example.com/socket")
+	wsHeader := make(http.Header)
+	wsHeader.Set("Connection", "Upgrade")
+	wsHeader.Set("Upgrade", "websocket")
+	fWS := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: http.MethodGet, URL: wsURL, Header: wsHeader},
+	}
+	addon.Requestheaders(fWS)
+	if fWS.Response == nil || fWS.Response.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected WebSocket upgrade under offline throttle to be dropped with 502, got %+v", fWS.Response)
+	}
+	stats := srv.Throttle().Stats()
+	if stats.Matched != 1 || stats.Dropped != 1 {
+		t.Fatalf("expected matched=1 dropped=1, got %+v", stats)
+	}
+	// Updating profile resets counters
+	srv.Throttle().Set(ThrottleProfile{Enabled: false, Preset: "off"})
+	resetStats := srv.Throttle().Stats()
+	if resetStats.Matched != 0 || resetStats.Dropped != 0 {
+		t.Fatalf("expected stats reset after Set(), got %+v", resetStats)
+	}
+
+	// 4. Shared bandwidth bucket caps aggregate rate across concurrent readers
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:         true,
+		Preset:          "custom",
+		DownloadKbps:    32,
+		SharedBandwidth: true,
+	})
+	bucket := srv.Throttle().GetBucket("down", "usb:SER_1", 32*1024)
+	payload := bytes.Repeat([]byte("s"), 8*1024) // 8KB each * 2 = 16KB -> ~500ms at 32KB/s aggregate
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := newThrottledReaderWithOptions(bytes.NewReader(payload), 32*1024, context.Background(), nil, bucket, nil)
+			_, _ = io.ReadAll(r)
+		}()
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	if elapsed < 320*time.Millisecond {
+		t.Fatalf("expected 2 concurrent readers sharing 32KB/s bucket for 16KB total to take >=320ms, took %v", elapsed)
 	}
 }

@@ -19,12 +19,18 @@ Future<ProxyThrottleProfile?> showProxyThrottleDialog(
   BuildContext context, {
   required ProxyThrottleProfile initialProfile,
   required List<ThrottleClientTargetOption> clientTargets,
+  List<CustomThrottlePreset> customPresets = const [],
+  ValueChanged<CustomThrottlePreset>? onSaveCustomPreset,
+  ValueChanged<String>? onDeleteCustomPreset,
 }) {
   return showDialog<ProxyThrottleProfile>(
     context: context,
     builder: (ctx) => ProxyThrottleDialog(
       initialProfile: initialProfile,
       clientTargets: clientTargets,
+      customPresets: customPresets,
+      onSaveCustomPreset: onSaveCustomPreset,
+      onDeleteCustomPreset: onDeleteCustomPreset,
     ),
   );
 }
@@ -32,11 +38,17 @@ Future<ProxyThrottleProfile?> showProxyThrottleDialog(
 class ProxyThrottleDialog extends StatefulWidget {
   final ProxyThrottleProfile initialProfile;
   final List<ThrottleClientTargetOption> clientTargets;
+  final List<CustomThrottlePreset> customPresets;
+  final ValueChanged<CustomThrottlePreset>? onSaveCustomPreset;
+  final ValueChanged<String>? onDeleteCustomPreset;
 
   const ProxyThrottleDialog({
     super.key,
     required this.initialProfile,
     this.clientTargets = const [],
+    this.customPresets = const [],
+    this.onSaveCustomPreset,
+    this.onDeleteCustomPreset,
   });
 
   @override
@@ -53,7 +65,10 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
   late TextEditingController _hostPatternCtrl;
   late int _dropRatePct;
   late String _dropMode;
+  late bool _sharedBandwidth;
   late String _targetClientId;
+  late String _hostMode;
+  late List<CustomThrottlePreset> _customPresets;
   String? _validationError;
 
   @override
@@ -68,8 +83,13 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
     _upKbpsCtrl = TextEditingController(text: '${p.uploadKbps}');
     _hostPatternCtrl = TextEditingController(text: p.hostPattern);
     _dropRatePct = p.dropRatePct.clamp(0, 100);
-    _dropMode = p.dropMode == 'timeout' ? 'timeout' : 'drop';
+    _dropMode = (p.dropMode == 'timeout' || p.dropMode == 'blackhole')
+        ? p.dropMode
+        : 'drop';
+    _sharedBandwidth = p.sharedBandwidth;
     _targetClientId = p.targetClientId;
+    _hostMode = p.hostMode == 'exclude' ? 'exclude' : 'include';
+    _customPresets = List<CustomThrottlePreset>.from(widget.customPresets);
   }
 
   @override
@@ -87,6 +107,7 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
       presetId,
       targetClientId: _targetClientId,
       hostPattern: _hostPatternCtrl.text.trim(),
+      hostMode: _hostMode,
     );
     setState(() {
       _enabled = p.enabled;
@@ -95,10 +116,82 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
       _maxDelayCtrl.text = '${p.maxDelayMs}';
       _downKbpsCtrl.text = '${p.downloadKbps}';
       _upKbpsCtrl.text = '${p.uploadKbps}';
+      _sharedBandwidth = p.sharedBandwidth;
       _dropRatePct = p.dropRatePct;
       _dropMode = p.dropMode;
       _validationError = null;
     });
+  }
+
+  void _applyCustomPreset(CustomThrottlePreset item) {
+    final p = item.profile;
+    setState(() {
+      _enabled = true;
+      _preset = 'custom';
+      _minDelayCtrl.text = '${p.minDelayMs}';
+      _maxDelayCtrl.text = '${p.maxDelayMs}';
+      _downKbpsCtrl.text = '${p.downloadKbps}';
+      _upKbpsCtrl.text = '${p.uploadKbps}';
+      _sharedBandwidth = p.sharedBandwidth;
+      _dropRatePct = p.dropRatePct.clamp(0, 100);
+      _dropMode = (p.dropMode == 'timeout' || p.dropMode == 'blackhole')
+          ? p.dropMode
+          : 'drop';
+      if (p.hostPattern.isNotEmpty) {
+        _hostPatternCtrl.text = p.hostPattern;
+        _hostMode = p.hostMode == 'exclude' ? 'exclude' : 'include';
+      }
+      _validationError = null;
+    });
+  }
+
+  Future<void> _promptSaveCustomPreset() async {
+    final minMs = _parseNonNegInt(_minDelayCtrl).clamp(0, 120000);
+    final maxMs = _parseNonNegInt(_maxDelayCtrl).clamp(0, 120000);
+    if (maxMs < minMs) {
+      setState(() {
+        _validationError = tr('networkProxy.throttleInvalidDelayRange');
+      });
+      return;
+    }
+    final downKbps = _parseNonNegInt(_downKbpsCtrl).clamp(0, 1024000);
+    final upKbps = _parseNonNegInt(_upKbpsCtrl).clamp(0, 1024000);
+    if (maxMs == 0 && downKbps == 0 && upKbps == 0 && _dropRatePct == 0) {
+      setState(() {
+        _validationError = tr('networkProxy.throttleEmptyConfig');
+      });
+      return;
+    }
+
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _PresetNameDialog(),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+
+    final preset = CustomThrottlePreset(
+      id: 'cp_${DateTime.now().millisecondsSinceEpoch}',
+      name: name,
+      profile: ProxyThrottleProfile(
+        enabled: true,
+        preset: 'custom',
+        minDelayMs: minMs,
+        maxDelayMs: maxMs,
+        downloadKbps: downKbps,
+        uploadKbps: upKbps,
+        sharedBandwidth: _sharedBandwidth,
+        dropRatePct: _dropRatePct,
+        dropMode: _dropMode,
+        targetClientId: _targetClientId,
+        hostPattern: _hostPatternCtrl.text.trim(),
+        hostMode: _hostMode,
+      ),
+    );
+    setState(() {
+      _customPresets = [..._customPresets, preset];
+      _validationError = null;
+    });
+    widget.onSaveCustomPreset?.call(preset);
   }
 
   void _markCustom() {
@@ -151,10 +244,12 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
       maxDelayMs: maxMs < minMs ? minMs : maxMs,
       downloadKbps: downKbps,
       uploadKbps: upKbps,
+      sharedBandwidth: _sharedBandwidth,
       dropRatePct: _dropRatePct,
       dropMode: _dropMode,
       targetClientId: _targetClientId,
       hostPattern: _hostPatternCtrl.text.trim(),
+      hostMode: _hostMode,
     );
     Navigator.pop(context, profile);
   }
@@ -318,29 +413,68 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
                   const SizedBox(height: 14),
 
                   // Quick presets
-                  Text(
-                    tr('networkProxy.throttlePresets'),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12.5,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          tr('networkProxy.throttlePresets'),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                      if (widget.onSaveCustomPreset != null)
+                        TextButton.icon(
+                          key: const ValueKey('throttle_save_custom_preset_btn'),
+                          onPressed: _promptSaveCustomPreset,
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          icon: const Icon(Icons.bookmark_add_outlined, size: 15),
+                          label: Text(
+                            tr('networkProxy.throttleSaveCustomPreset'),
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
-                    children: presets
-                        .map(
-                          (preset) => ChoiceChip(
-                            key: ValueKey('throttle_preset_${preset.id}'),
-                            avatar: Icon(preset.icon, size: 15),
-                            label: Text(preset.label),
-                            selected: _enabled && _preset == preset.id,
-                            onSelected: (_) => _applyPreset(preset.id),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                        )
-                        .toList(),
+                    children: [
+                      ...presets.map(
+                        (preset) => ChoiceChip(
+                          key: ValueKey('throttle_preset_${preset.id}'),
+                          avatar: Icon(preset.icon, size: 15),
+                          label: Text(preset.label),
+                          selected: _enabled && _preset == preset.id,
+                          onSelected: (_) => _applyPreset(preset.id),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                      ..._customPresets.map(
+                        (cp) => InputChip(
+                          key: ValueKey('throttle_custom_preset_${cp.id}'),
+                          avatar: const Icon(Icons.bookmark, size: 14),
+                          label: Text(cp.name),
+                          onPressed: () => _applyCustomPreset(cp),
+                          onDeleted: widget.onDeleteCustomPreset != null
+                              ? () {
+                                  setState(() {
+                                    _customPresets = _customPresets
+                                        .where((e) => e.id != cp.id)
+                                        .toList();
+                                  });
+                                  widget.onDeleteCustomPreset?.call(cp.id);
+                                }
+                              : null,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 14),
 
@@ -455,7 +589,26 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 6),
+                  CheckboxListTile(
+                    key: const ValueKey('throttle_shared_bandwidth_checkbox'),
+                    value: _sharedBandwidth,
+                    onChanged: (v) {
+                      setState(() {
+                        _sharedBandwidth = v ?? false;
+                        _preset = 'custom';
+                      });
+                    },
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    title: Text(
+                      tr('networkProxy.throttleSharedBandwidth'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
 
                   // Packet Loss / Failure Probability
                   Wrap(
@@ -495,6 +648,23 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
                             ? (_) {
                                 setState(() {
                                   _dropMode = 'timeout';
+                                  _preset = 'custom';
+                                  _validationError = null;
+                                });
+                              }
+                            : null,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      ChoiceChip(
+                        key: const ValueKey('throttle_drop_mode_blackhole'),
+                        label: Text(
+                          tr('networkProxy.throttleDropModeBlackhole'),
+                        ),
+                        selected: _dropMode == 'blackhole',
+                        onSelected: _dropRatePct > 0
+                            ? (_) {
+                                setState(() {
+                                  _dropMode = 'blackhole';
                                   _preset = 'custom';
                                   _validationError = null;
                                 });
@@ -556,6 +726,36 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
                     },
                   ),
                   const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ChoiceChip(
+                        key: const ValueKey('throttle_host_mode_include'),
+                        label: Text(
+                          tr('networkProxy.throttleScopeHostModeInclude'),
+                        ),
+                        selected: _hostMode != 'exclude',
+                        onSelected: (_) {
+                          setState(() => _hostMode = 'include');
+                        },
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      ChoiceChip(
+                        key: const ValueKey('throttle_host_mode_exclude'),
+                        label: Text(
+                          tr('networkProxy.throttleScopeHostModeExclude'),
+                        ),
+                        selected: _hostMode == 'exclude',
+                        onSelected: (_) {
+                          setState(() => _hostMode = 'exclude');
+                        },
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
                     key: const ValueKey('throttle_host_pattern_field'),
                     controller: _hostPatternCtrl,
@@ -601,6 +801,52 @@ class _ProxyThrottleDialogState extends State<ProxyThrottleDialog> {
           ],
         );
       },
+    );
+  }
+}
+
+class _PresetNameDialog extends StatefulWidget {
+  const _PresetNameDialog();
+
+  @override
+  State<_PresetNameDialog> createState() => _PresetNameDialogState();
+}
+
+class _PresetNameDialogState extends State<_PresetNameDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(tr('networkProxy.throttleCustomPresetNameTitle')),
+      content: TextField(
+        key: const ValueKey('throttle_custom_preset_name_field'),
+        controller: _ctrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: tr('networkProxy.throttleCustomPresetNameHint'),
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        onSubmitted: (val) => Navigator.pop(context, val.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('networkProxy.cancel')),
+        ),
+        ElevatedButton(
+          key: const ValueKey('throttle_custom_preset_save_confirm_btn'),
+          onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+          child: Text(tr('networkProxy.throttleSaveCustomPreset')),
+        ),
+      ],
     );
   }
 }

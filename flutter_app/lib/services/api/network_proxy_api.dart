@@ -96,6 +96,7 @@ class ProxyServerStatus {
   final int sessionCount;
   final int ruleCount;
   final ProxyThrottleProfile throttle;
+  final ProxyThrottleStats throttleStats;
 
   const ProxyServerStatus({
     required this.running,
@@ -104,6 +105,7 @@ class ProxyServerStatus {
     required this.sessionCount,
     required this.ruleCount,
     this.throttle = const ProxyThrottleProfile(),
+    this.throttleStats = const ProxyThrottleStats(),
   });
 
   List<String> get ips => lanIps;
@@ -121,6 +123,14 @@ class ProxyServerStatus {
                 Map<String, dynamic>.from(rawThrottle),
               )
             : const ProxyThrottleProfile());
+    final rawStats = json['throttleStats'];
+    final throttleStats = rawStats is Map<String, dynamic>
+        ? ProxyThrottleStats.fromJson(rawStats)
+        : (rawStats is Map
+            ? ProxyThrottleStats.fromJson(
+                Map<String, dynamic>.from(rawStats),
+              )
+            : const ProxyThrottleStats());
     return ProxyServerStatus(
       running: json['running'] == true,
       port: (json['port'] as num?)?.toInt() ?? 8899,
@@ -128,6 +138,7 @@ class ProxyServerStatus {
       sessionCount: (json['sessionCount'] as num?)?.toInt() ?? 0,
       ruleCount: (json['ruleCount'] as num?)?.toInt() ?? 0,
       throttle: throttle,
+      throttleStats: throttleStats,
     );
   }
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,12 +19,14 @@ type ThrottleProfile struct {
 	Preset         string `json:"preset"`         // "off" | "slow_fixed" | "3g" | "2g" | "elevator" | "offline" | "custom"
 	MinDelayMs     int    `json:"minDelayMs"`     // Minimum artificial delay in ms (0..120000)
 	MaxDelayMs     int    `json:"maxDelayMs"`     // Maximum artificial delay in ms (>= MinDelayMs, 0..120000)
-	DownloadKbps   int    `json:"downloadKbps"`   // Downstream speed cap in KB/s (0 = unlimited)
-	UploadKbps     int    `json:"uploadKbps"`     // Upstream speed cap in KB/s (0 = unlimited)
-	DropRatePct    int    `json:"dropRatePct"`    // 0..100 probability of fault injection
-	DropMode       string `json:"dropMode"`       // "drop" (502 Bad Gateway) | "timeout" (504 Gateway Timeout)
-	TargetClientID string `json:"targetClientId"` // "" = all devices; otherwise specific clientId (e.g. "usb:SER_1")
-	HostPattern    string `json:"hostPattern"`    // "" = all hosts; optional comma/semicolon-separated host/wildcard patterns
+	DownloadKbps    int    `json:"downloadKbps"`    // Downstream speed cap in KB/s (0 = unlimited)
+	UploadKbps      int    `json:"uploadKbps"`      // Upstream speed cap in KB/s (0 = unlimited)
+	SharedBandwidth bool   `json:"sharedBandwidth"` // When true, concurrent flows from the same client share the bandwidth cap
+	DropRatePct     int    `json:"dropRatePct"`     // 0..100 probability of fault injection
+	DropMode       string `json:"dropMode"`       // "drop" (502) | "timeout" (504) | "blackhole" (silent hang until client timeout)
+	TargetClientID  string `json:"targetClientId"`  // "" = all devices; otherwise specific clientId (e.g. "usb:SER_1")
+	HostPattern     string `json:"hostPattern"`     // "" = all hosts; optional comma/semicolon-separated host/wildcard patterns
+	HostMode        string `json:"hostMode"`        // "include" (default: throttle matching hosts) | "exclude" (skip matching hosts)
 }
 
 // HasEffect reports whether the profile has at least one active network impairment parameter.
@@ -54,6 +57,7 @@ func defaultThrottleProfile() ThrottleProfile {
 		Enabled:  false,
 		Preset:   "off",
 		DropMode: "drop",
+		HostMode: "include",
 	}
 }
 
@@ -101,12 +105,19 @@ func (p ThrottleProfile) Normalize() ThrottleProfile {
 		p.DropRatePct = 100
 	}
 	mode := strings.ToLower(strings.TrimSpace(p.DropMode))
-	if mode != "timeout" {
+	switch mode {
+	case "timeout", "blackhole":
+	default:
 		mode = "drop"
 	}
 	p.DropMode = mode
 	p.TargetClientID = strings.TrimSpace(p.TargetClientID)
 	p.HostPattern = strings.TrimSpace(p.HostPattern)
+	hostMode := strings.ToLower(strings.TrimSpace(p.HostMode))
+	if hostMode != "exclude" {
+		hostMode = "include"
+	}
+	p.HostMode = hostMode
 	return p
 }
 
@@ -151,8 +162,14 @@ func (p ThrottleProfile) Matches(clientID, host string) bool {
 				break
 			}
 		}
-		if hasPattern && !matched {
-			return false
+		if hasPattern {
+			if strings.EqualFold(strings.TrimSpace(p.HostMode), "exclude") {
+				if matched {
+					return false
+				}
+			} else if !matched {
+				return false
+			}
 		}
 	}
 	return true
@@ -187,20 +204,53 @@ func (p ThrottleProfile) ShouldDrop(randIntn func(int) int) bool {
 	return randIntn(100) < p.DropRatePct
 }
 
+// ThrottleStats reports hit and drop counters since the current throttle profile was applied.
+type ThrottleStats struct {
+	Matched int64 `json:"matched"`
+	Dropped int64 `json:"dropped"`
+}
+
+// bandwidthBucket coordinates an aggregate byte-rate cap across multiple concurrent
+// flows from the same client origin (e.g. a phone fetching 8 images + API calls at once).
+type bandwidthBucket struct {
+	mu          sync.Mutex
+	bytesPerSec int64
+	nextAllowed time.Time
+}
+
+func (b *bandwidthBucket) reserve(n int) time.Duration {
+	if b == nil || b.bytesPerSec <= 0 || n <= 0 {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now()
+	if b.nextAllowed.IsZero() || now.After(b.nextAllowed) {
+		b.nextAllowed = now
+	}
+	chunkDur := time.Duration(float64(n) / float64(b.bytesPerSec) * float64(time.Second))
+	b.nextAllowed = b.nextAllowed.Add(chunkDur)
+	return b.nextAllowed.Sub(now)
+}
+
 // ThrottleStore manages the active ThrottleProfile with persistence.
 // On cold startup, saved parameters are restored with Enabled forced to false
 // so stale weak-network settings never silently break traffic on next app launch.
 type ThrottleStore struct {
-	mu      sync.RWMutex
-	profile ThrottleProfile
-	file    string
-	epochCh chan struct{}
+	mu           sync.RWMutex
+	profile      ThrottleProfile
+	file         string
+	epochCh      chan struct{}
+	buckets      map[string]*bandwidthBucket
+	matchedCount atomic.Int64
+	droppedCount atomic.Int64
 }
 
 func NewThrottleStore(storageDir string) *ThrottleStore {
 	s := &ThrottleStore{
 		profile: defaultThrottleProfile(),
 		epochCh: make(chan struct{}),
+		buckets: make(map[string]*bandwidthBucket),
 	}
 	if storageDir != "" {
 		s.file = filepath.Join(storageDir, "throttle.json")
@@ -261,12 +311,88 @@ func (s *ThrottleStore) Set(p ThrottleProfile) ThrottleProfile {
 	s.mu.Lock()
 	s.profile = norm
 	s.saveLocked()
+	s.matchedCount.Store(0)
+	s.droppedCount.Store(0)
+	s.buckets = make(map[string]*bandwidthBucket)
 	if s.epochCh != nil {
 		close(s.epochCh)
 	}
 	s.epochCh = make(chan struct{})
 	s.mu.Unlock()
 	return norm
+}
+
+// GetBucket returns a shared bandwidth bucket scoped to [direction] ("down"|"up")
+// and [clientID] for the current throttle epoch.
+func (s *ThrottleStore) GetBucket(direction, clientID string, bytesPerSec int64) *bandwidthBucket {
+	if s == nil || bytesPerSec <= 0 {
+		return nil
+	}
+	key := direction + ":" + clientID
+	s.mu.RLock()
+	if b, ok := s.buckets[key]; ok && b.bytesPerSec == bytesPerSec {
+		s.mu.RUnlock()
+		return b
+	}
+	s.mu.RUnlock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.buckets == nil {
+		s.buckets = make(map[string]*bandwidthBucket)
+	}
+	if b, ok := s.buckets[key]; ok && b.bytesPerSec == bytesPerSec {
+		return b
+	}
+	b := &bandwidthBucket{bytesPerSec: bytesPerSec}
+	s.buckets[key] = b
+	return b
+}
+
+func (s *ThrottleStore) RecordMatch() {
+	if s != nil {
+		s.matchedCount.Add(1)
+	}
+}
+
+func (s *ThrottleStore) RecordDrop() {
+	if s != nil {
+		s.droppedCount.Add(1)
+	}
+}
+
+func (s *ThrottleStore) Stats() ThrottleStats {
+	if s == nil {
+		return ThrottleStats{}
+	}
+	return ThrottleStats{
+		Matched: s.matchedCount.Load(),
+		Dropped: s.droppedCount.Load(),
+	}
+}
+
+// hangUntilCancelOrAbort blocks silently until the client cancels/times out (returns false),
+// the safety bound elapses (returns false), or abortCh closes because the user disabled
+// or updated throttling (returns true so the request can proceed normally).
+func hangUntilCancelOrAbort(ctx context.Context, abortCh <-chan struct{}) bool {
+	timer := time.NewTimer(time.Duration(maxThrottleSleepMs) * time.Millisecond)
+	defer timer.Stop()
+	if ctx == nil {
+		select {
+		case <-abortCh:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-abortCh:
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 const maxThrottleSleepMs = 600000 // 10 minutes upper safety bound (includes computed upload pacing)
@@ -320,6 +446,7 @@ type throttledReader struct {
 	chunkSize   int
 	ctx         context.Context
 	abortCh     <-chan struct{}
+	bucket      *bandwidthBucket
 	nextAllowed time.Time
 	bypassed    bool
 	onDone      func()
@@ -327,7 +454,7 @@ type throttledReader struct {
 }
 
 func newThrottledReader(r io.Reader, bytesPerSec int64, ctx context.Context) io.Reader {
-	return newThrottledReaderWithOptions(r, bytesPerSec, ctx, nil, nil)
+	return newThrottledReaderWithOptions(r, bytesPerSec, ctx, nil, nil, nil)
 }
 
 func newThrottledReaderWithOptions(
@@ -335,6 +462,7 @@ func newThrottledReaderWithOptions(
 	bytesPerSec int64,
 	ctx context.Context,
 	abortCh <-chan struct{},
+	bucket *bandwidthBucket,
 	onDone func(),
 ) io.Reader {
 	if r == nil || bytesPerSec <= 0 {
@@ -354,6 +482,7 @@ func newThrottledReaderWithOptions(
 		chunkSize:   chunk,
 		ctx:         ctx,
 		abortCh:     abortCh,
+		bucket:      bucket,
 		onDone:      onDone,
 	}
 }
@@ -403,14 +532,20 @@ func (t *throttledReader) Read(p []byte) (int, error) {
 
 	n, err := t.r.Read(slice)
 	if n > 0 && !t.checkBypassed() {
-		now := time.Now()
-		// Reset schedule when upstream paused so idle periods cannot accumulate burst credit.
-		if t.nextAllowed.IsZero() || now.After(t.nextAllowed) {
-			t.nextAllowed = now
+		var wait time.Duration
+		if t.bucket != nil {
+			wait = t.bucket.reserve(n)
+		} else {
+			now := time.Now()
+			// Reset schedule when upstream paused so idle periods cannot accumulate burst credit.
+			if t.nextAllowed.IsZero() || now.After(t.nextAllowed) {
+				t.nextAllowed = now
+			}
+			chunkDur := time.Duration(float64(n) / float64(t.bytesPerSec) * float64(time.Second))
+			t.nextAllowed = t.nextAllowed.Add(chunkDur)
+			wait = time.Until(t.nextAllowed)
 		}
-		chunkDur := time.Duration(float64(n) / float64(t.bytesPerSec) * float64(time.Second))
-		t.nextAllowed = t.nextAllowed.Add(chunkDur)
-		if wait := time.Until(t.nextAllowed); wait > 0 {
+		if wait > 0 {
 			timer := time.NewTimer(wait)
 			if t.ctx != nil {
 				select {

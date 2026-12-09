@@ -36,6 +36,37 @@ void main() {
 
       final offline = ProxyThrottleProfile.forPreset('offline');
       expect(offline.formatCompactSummary(offlineLabel: 'Offline'), 'Offline');
+      expect(p3g.sharedBandwidth, isTrue);
+
+      const blackhole = ProxyThrottleProfile(
+        enabled: true,
+        preset: 'custom',
+        dropRatePct: 100,
+        dropMode: 'blackhole',
+        hostMode: 'exclude',
+        hostPattern: '*.cdn.test',
+      );
+      final bhRoundTrip = ProxyThrottleProfile.fromJson(blackhole.toJson());
+      expect(bhRoundTrip.dropMode, 'blackhole');
+      expect(bhRoundTrip.hostMode, 'exclude');
+      expect(
+        bhRoundTrip.formatCompactSummary(blackholeLabel: 'Blackhole'),
+        'Blackhole',
+      );
+
+      final stats = ProxyThrottleStats.fromJson({'matched': 12, 'dropped': 3});
+      expect(stats.matched, 12);
+      expect(stats.dropped, 3);
+
+      final custom = CustomThrottlePreset(
+        id: 'cp_1',
+        name: 'Overseas',
+        profile: bhRoundTrip,
+      );
+      final customRT = CustomThrottlePreset.fromJson(custom.toJson());
+      expect(customRT.id, 'cp_1');
+      expect(customRT.name, 'Overseas');
+      expect(customRT.profile.hostMode, 'exclude');
     });
   });
 
@@ -260,6 +291,110 @@ void main() {
         expect(disabledResult, isNotNull);
         expect(disabledResult!.enabled, isFalse);
         expect(disabledResult!.preset, 'off');
+      },
+    );
+
+    testWidgets(
+      'supports blackhole mode, shared bandwidth, exclude host mode, and custom presets',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        ProxyThrottleProfile? result;
+        final savedPresets = <CustomThrottlePreset>[];
+        final deletedIds = <String>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () async {
+                    result = await showProxyThrottleDialog(
+                      ctx,
+                      initialProfile: ProxyThrottleProfile.forPreset('elevator'),
+                      clientTargets: const [],
+                      customPresets: [
+                        CustomThrottlePreset(
+                          id: 'cp_existing',
+                          name: 'Saved 2G',
+                          profile: ProxyThrottleProfile.forPreset('2g'),
+                        ),
+                      ],
+                      onSaveCustomPreset: savedPresets.add,
+                      onDeleteCustomPreset: deletedIds.add,
+                    );
+                  },
+                  child: const Text('OpenAdvanced'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('OpenAdvanced'));
+        await tester.pumpAndSettle();
+
+        // Existing custom preset renders
+        expect(find.text('Saved 2G'), findsOneWidget);
+
+        // Select Blackhole drop mode and Exclude host mode
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('throttle_drop_mode_blackhole')),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('throttle_drop_mode_blackhole')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('throttle_host_mode_exclude')),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('throttle_host_mode_exclude')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('throttle_host_pattern_field')),
+          '*.analytics.local',
+        );
+
+        // Save current settings as a custom preset
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('throttle_save_custom_preset_btn')),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('throttle_save_custom_preset_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('throttle_custom_preset_name_field')),
+          'QA Blackhole',
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('throttle_custom_preset_save_confirm_btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(savedPresets.length, 1);
+        expect(savedPresets.first.name, 'QA Blackhole');
+        expect(savedPresets.first.profile.dropMode, 'blackhole');
+        expect(savedPresets.first.profile.hostMode, 'exclude');
+
+        // Apply dialog
+        await tester.tap(find.byKey(const ValueKey('proxy_throttle_apply_btn')));
+        await tester.pumpAndSettle();
+
+        expect(result, isNotNull);
+        expect(result!.dropMode, 'blackhole');
+        expect(result!.hostMode, 'exclude');
+        expect(result!.sharedBandwidth, isTrue);
+        expect(result!.hostPattern, '*.analytics.local');
+        expect(deletedIds, isEmpty);
       },
     );
   });

@@ -6,6 +6,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../design/design_tokens.dart';
@@ -60,7 +61,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   List<MockRule> _rules = [];
   List<String> _passthroughHosts = [];
   ProxyThrottleProfile _throttle = const ProxyThrottleProfile();
+  ProxyThrottleStats _throttleStats = const ProxyThrottleStats();
+  List<CustomThrottlePreset> _customThrottlePresets = [];
   bool _throttleBusy = false;
+  Timer? _flashDropTimer;
+  int _flashDropRemainingSec = 0;
+  ProxyThrottleProfile? _flashDropRestoreProfile;
   Map<String, String> _deviceProxies = {};
   SystemProxyStatus? _sysProxyStatus;
   bool _sysProxyBusy = false;
@@ -103,6 +109,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       _checkAllDeviceProxies();
       _loadSystemProxyStatus();
       _loadActiveCaInfo();
+      _loadCustomThrottlePresets();
     });
 
     // Poll status and sessions every 3 seconds as fallback — skip completely
@@ -147,6 +154,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   @override
   void dispose() {
+    _flashDropTimer?.cancel();
     _wsFlushTimer?.cancel();
     _wsSub?.cancel();
     _wsChannel?.sink.close();
@@ -225,6 +233,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         _status = status;
         if (!_throttleBusy) {
           _throttle = status.throttle;
+          _throttleStats = status.throttleStats;
         }
         if (status.ips.isNotEmpty) {
           if (_selectedIp == null || !status.ips.contains(_selectedIp)) {
@@ -259,11 +268,55 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } catch (_) {}
   }
 
+  static const _customThrottlePresetsPrefsKey =
+      'proxy_custom_throttle_presets_v1';
+
+  Future<void> _loadCustomThrottlePresets() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_customThrottlePresetsPrefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final loaded = decoded
+          .whereType<Map>()
+          .map((e) => CustomThrottlePreset.fromJson(Map<String, dynamic>.from(e)))
+          .where((e) => e.id.isNotEmpty && e.name.isNotEmpty)
+          .toList();
+      if (mounted) {
+        setState(() => _customThrottlePresets = loaded);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistCustomThrottlePresets(
+    List<CustomThrottlePreset> list,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode(list.map((e) => e.toJson()).toList());
+      await prefs.setString(_customThrottlePresetsPrefsKey, encoded);
+    } catch (_) {}
+  }
+
+  void _onSaveCustomThrottlePreset(CustomThrottlePreset preset) {
+    final next = [..._customThrottlePresets, preset];
+    setState(() => _customThrottlePresets = next);
+    _persistCustomThrottlePresets(next);
+  }
+
+  void _onDeleteCustomThrottlePreset(String id) {
+    final next = _customThrottlePresets.where((e) => e.id != id).toList();
+    setState(() => _customThrottlePresets = next);
+    _persistCustomThrottlePresets(next);
+  }
+
   Future<void> _openThrottleDialog(
     List<AndroidProxyTarget> androidTargets,
     List<ClientSourceOption> clientSourceOptions,
-    Map<String, String> wifiIpLabels,
-  ) async {
+    Map<String, String> wifiIpLabels, {
+    ProxyThrottleProfile? overrideInitialProfile,
+  }) async {
     if (_throttleBusy) return;
     final seen = <String>{};
     final targets = <ThrottleClientTargetOption>[];
@@ -305,8 +358,11 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
     final result = await showProxyThrottleDialog(
       context,
-      initialProfile: _throttle,
+      initialProfile: overrideInitialProfile ?? _throttle,
       clientTargets: targets,
+      customPresets: _customThrottlePresets,
+      onSaveCustomPreset: _onSaveCustomThrottlePreset,
+      onDeleteCustomPreset: _onDeleteCustomThrottlePreset,
     );
     if (result == null || !mounted) return;
     await _saveThrottleProfile(result);
@@ -339,26 +395,99 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     );
   }
 
-  Future<void> _saveThrottleProfile(ProxyThrottleProfile profile) async {
+  void _cancelFlashDropTimerOnly() {
+    _flashDropTimer?.cancel();
+    _flashDropTimer = null;
+    _flashDropRemainingSec = 0;
+    _flashDropRestoreProfile = null;
+  }
+
+  Future<void> _startFlashDrop(int seconds) async {
+    if (_throttleBusy || seconds <= 0) return;
+    final restoreProfile = _flashDropRestoreProfile ?? _throttle;
+    _flashDropTimer?.cancel();
+    setState(() {
+      _flashDropRestoreProfile = restoreProfile;
+      _flashDropRemainingSec = seconds;
+    });
+    final offline = ProxyThrottleProfile.forPreset(
+      'offline',
+      targetClientId: _throttle.targetClientId,
+      hostPattern: _throttle.hostPattern,
+      hostMode: _throttle.hostMode,
+    );
+    final ok = await _saveThrottleProfile(
+      offline,
+      clearFlashDrop: false,
+      showToast: false,
+    );
+    if (!ok || !mounted) {
+      setState(_cancelFlashDropTimerOnly);
+      return;
+    }
+    _flashDropTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_flashDropRemainingSec <= 1) {
+        timer.cancel();
+        _finishFlashDrop();
+      } else {
+        setState(() => _flashDropRemainingSec--);
+      }
+    });
+  }
+
+  Future<void> _finishFlashDrop() async {
+    final prev = _flashDropRestoreProfile ?? const ProxyThrottleProfile();
+    setState(_cancelFlashDropTimerOnly);
+    final ok = await _saveThrottleProfile(
+      prev,
+      clearFlashDrop: false,
+      showToast: false,
+    );
+    if (ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('networkProxy.throttleFlashDropRestored'))),
+      );
+    }
+  }
+
+  Future<bool> _saveThrottleProfile(
+    ProxyThrottleProfile profile, {
+    bool clearFlashDrop = true,
+    bool showToast = true,
+  }) async {
+    if (clearFlashDrop && _flashDropRemainingSec > 0) {
+      _cancelFlashDropTimerOnly();
+    }
     setState(() => _throttleBusy = true);
     try {
       final saved = await _api.setProxyThrottle(profile);
-      if (!mounted) return;
-      setState(() => _throttle = saved);
-      final summary = saved.formatCompactSummary(
-        offlineLabel: tr('networkProxy.throttleOfflineShort'),
-      );
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            saved.enabled
-                ? tr('networkProxy.throttleSavedOn', {
-                    'summary': summary.isNotEmpty ? summary : 'ON',
-                  })
-                : tr('networkProxy.throttleSavedOff'),
+      if (!mounted) return false;
+      setState(() {
+        _throttle = saved;
+        _throttleStats = const ProxyThrottleStats();
+      });
+      if (showToast) {
+        final summary = saved.formatCompactSummary(
+          offlineLabel: tr('networkProxy.throttleOfflineShort'),
+          blackholeLabel: tr('networkProxy.throttleBlackholeShort'),
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              saved.enabled
+                  ? tr('networkProxy.throttleSavedOn', {
+                      'summary': summary.isNotEmpty ? summary : 'ON',
+                    })
+                  : tr('networkProxy.throttleSavedOff'),
+            ),
           ),
-        ),
-      );
+        );
+      }
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -368,6 +497,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           ),
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _throttleBusy = false);
     }
@@ -2401,6 +2531,36 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               ],
             ),
           ),
+        if (host.isNotEmpty)
+          PopupMenuItem(
+            value: 'throttle_host',
+            child: Row(
+              children: [
+                Icon(
+                  Icons.network_check,
+                  size: 16,
+                  color: AppSemanticColors.of(context).warning,
+                ),
+                const SizedBox(width: 8),
+                Text(tr('networkProxy.throttleContextHost')),
+              ],
+            ),
+          ),
+        if (clientId.isNotEmpty && clientId != 'replay' && clientId != 'har')
+          PopupMenuItem(
+            value: 'throttle_client',
+            child: Row(
+              children: [
+                Icon(
+                  Icons.speed,
+                  size: 16,
+                  color: AppSemanticColors.of(context).warning,
+                ),
+                const SizedBox(width: 8),
+                Text(tr('networkProxy.throttleContextClient')),
+              ],
+            ),
+          ),
         if (host.isNotEmpty) const PopupMenuDivider(height: 8),
         PopupMenuItem(
           value: 'copy_url',
@@ -2495,6 +2655,59 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         break;
       case 'toggle_passthrough':
         await _toggleHostPassthrough(host);
+        break;
+      case 'throttle_host':
+        {
+          final deviceProvider = context.read<DeviceProvider>();
+          final androidTargets =
+              collectOnlineAndroidProxyTargets(deviceProvider);
+          final wifiIpLabels = _collectWifiDeviceIpLabels(deviceProvider);
+          final clientSourceOptions = collectClientSourceOptions(
+            _sessions,
+            wifiIpLabels: wifiIpLabels,
+            localLabel: tr('networkProxy.clientLocal'),
+            replayLabel: tr('networkProxy.clientReplay'),
+          );
+          final base = _throttle.enabled
+              ? _throttle
+              : ProxyThrottleProfile.forPreset('3g');
+          await _openThrottleDialog(
+            androidTargets,
+            clientSourceOptions,
+            wifiIpLabels,
+            overrideInitialProfile: base.copyWith(
+              enabled: true,
+              hostPattern: host,
+              hostMode: 'include',
+            ),
+          );
+        }
+        break;
+      case 'throttle_client':
+        {
+          final deviceProvider = context.read<DeviceProvider>();
+          final androidTargets =
+              collectOnlineAndroidProxyTargets(deviceProvider);
+          final wifiIpLabels = _collectWifiDeviceIpLabels(deviceProvider);
+          final clientSourceOptions = collectClientSourceOptions(
+            _sessions,
+            wifiIpLabels: wifiIpLabels,
+            localLabel: tr('networkProxy.clientLocal'),
+            replayLabel: tr('networkProxy.clientReplay'),
+          );
+          final base = _throttle.enabled
+              ? _throttle
+              : ProxyThrottleProfile.forPreset('3g');
+          await _openThrottleDialog(
+            androidTargets,
+            clientSourceOptions,
+            wifiIpLabels,
+            overrideInitialProfile: base.copyWith(
+              enabled: true,
+              targetClientId: clientId,
+            ),
+          );
+        }
         break;
       case 'copy_url':
         Clipboard.setData(ClipboardData(text: session.url));
@@ -3007,43 +3220,285 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     '${tr('networkProxy.mockRules')} (${_rules.where((r) => r.enabled).length})',
                   ),
                 ),
-                // Global Weak Network Throttle button
+                // Global Weak Network Throttle split control (main button + quick preset/flash menu)
                 Builder(
                   builder: (_) {
                     final throttleOn = _throttle.enabled;
                     final summary = _throttle.formatCompactSummary(
                       offlineLabel: tr('networkProxy.throttleOfflineShort'),
+                      blackholeLabel: tr('networkProxy.throttleBlackholeShort'),
                     );
-                    return OutlinedButton.icon(
-                      key: const ValueKey('network_proxy_throttle_btn'),
-                      onPressed: _throttleBusy
-                          ? null
-                          : () => _openThrottleDialog(
-                                androidTargets,
-                                clientSourceOptions,
-                                wifiIpLabels,
+                    final flashActive = _flashDropRemainingSec > 0;
+                    final accentColor =
+                        flashActive ? semantic.danger : semantic.warning;
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('network_proxy_throttle_btn'),
+                          onPressed: _throttleBusy
+                              ? null
+                              : () => _openThrottleDialog(
+                                    androidTargets,
+                                    clientSourceOptions,
+                                    wifiIpLabels,
+                                  ),
+                          style: throttleOn
+                              ? OutlinedButton.styleFrom(
+                                  backgroundColor:
+                                      accentColor.withValues(alpha: 0.12),
+                                  side: BorderSide(
+                                    color: accentColor.withValues(alpha: 0.8),
+                                  ),
+                                  foregroundColor: accentColor,
+                                )
+                              : null,
+                          icon: Icon(
+                            flashActive
+                                ? Icons.wifi_off
+                                : (throttleOn
+                                    ? Icons.network_check
+                                    : Icons.speed),
+                            size: 16,
+                          ),
+                          label: Text(
+                            flashActive
+                                ? '${tr('networkProxy.throttleOfflineShort')} ${_flashDropRemainingSec}s'
+                                : (throttleOn
+                                    ? tr('networkProxy.throttleBtnActive', {
+                                        'summary': summary.isNotEmpty
+                                            ? summary
+                                            : 'ON',
+                                      })
+                                    : tr('networkProxy.throttleBtn')),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        PopupMenuButton<String>(
+                          key: const ValueKey(
+                            'network_proxy_throttle_quick_menu',
+                          ),
+                          enabled: !_throttleBusy,
+                          tooltip: tr('networkProxy.throttleQuickMenuTooltip'),
+                          icon: Icon(
+                            Icons.arrow_drop_down,
+                            size: 20,
+                            color: throttleOn ? accentColor : null,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 32,
+                          ),
+                          onSelected: (value) {
+                            if (value.startsWith('custom_')) {
+                              final id = value.substring(7);
+                              final found = _customThrottlePresets
+                                  .where((e) => e.id == id)
+                                  .firstOrNull;
+                              if (found != null) {
+                                _saveThrottleProfile(
+                                  found.profile.copyWith(enabled: true),
+                                );
+                              }
+                              return;
+                            }
+                            switch (value) {
+                              case 'preset_3g':
+                              case 'preset_2g':
+                              case 'preset_elevator':
+                              case 'preset_slow_fixed':
+                              case 'preset_offline':
+                                final presetId = value.substring(7);
+                                _saveThrottleProfile(
+                                  ProxyThrottleProfile.forPreset(
+                                    presetId,
+                                    targetClientId: _throttle.targetClientId,
+                                    hostPattern: _throttle.hostPattern,
+                                    hostMode: _throttle.hostMode,
+                                  ),
+                                );
+                                break;
+                              case 'flash_5s':
+                                _startFlashDrop(5);
+                                break;
+                              case 'flash_10s':
+                                _startFlashDrop(10);
+                                break;
+                              case 'disable':
+                                if (_flashDropRemainingSec > 0) {
+                                  _finishFlashDrop();
+                                } else {
+                                  _saveThrottleProfile(
+                                    _throttle.copyWith(
+                                      enabled: false,
+                                      preset: 'off',
+                                    ),
+                                  );
+                                }
+                                break;
+                              case 'configure':
+                                _openThrottleDialog(
+                                  androidTargets,
+                                  clientSourceOptions,
+                                  wifiIpLabels,
+                                );
+                                break;
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            PopupMenuItem(
+                              value: 'preset_3g',
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.signal_cellular_alt_2_bar,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(tr('networkProxy.throttlePreset3g')),
+                                ],
                               ),
-                      style: throttleOn
-                          ? OutlinedButton.styleFrom(
-                              backgroundColor:
-                                  semantic.warning.withValues(alpha: 0.12),
-                              side: BorderSide(
-                                color: semantic.warning.withValues(alpha: 0.8),
+                            ),
+                            PopupMenuItem(
+                              value: 'preset_2g',
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.signal_cellular_alt_1_bar,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(tr('networkProxy.throttlePreset2g')),
+                                ],
                               ),
-                              foregroundColor: semantic.warning,
-                            )
-                          : null,
-                      icon: Icon(
-                        throttleOn ? Icons.network_check : Icons.speed,
-                        size: 16,
-                      ),
-                      label: Text(
-                        throttleOn
-                            ? tr('networkProxy.throttleBtnActive', {
-                                'summary': summary.isNotEmpty ? summary : 'ON',
-                              })
-                            : tr('networkProxy.throttleBtn'),
-                      ),
+                            ),
+                            PopupMenuItem(
+                              value: 'preset_elevator',
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.signal_cellular_connected_no_internet_4_bar,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    tr('networkProxy.throttlePresetElevator'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'preset_slow_fixed',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.hourglass_bottom, size: 16),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    tr('networkProxy.throttlePresetSlowFixed'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'preset_offline',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.wifi_off,
+                                    size: 16,
+                                    color: semantic.danger,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    tr('networkProxy.throttlePresetOffline'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (_customThrottlePresets.isNotEmpty) ...[
+                              const PopupMenuDivider(height: 8),
+                              ..._customThrottlePresets.map(
+                                (cp) => PopupMenuItem(
+                                  value: 'custom_${cp.id}',
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.bookmark, size: 15),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          cp.name,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const PopupMenuDivider(height: 8),
+                            PopupMenuItem(
+                              value: 'flash_5s',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.bolt,
+                                    size: 16,
+                                    color: semantic.warning,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(tr('networkProxy.throttleFlashDrop5s')),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'flash_10s',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.bolt,
+                                    size: 16,
+                                    color: semantic.warning,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(tr('networkProxy.throttleFlashDrop10s')),
+                                ],
+                              ),
+                            ),
+                            if (throttleOn) ...[
+                              const PopupMenuDivider(height: 8),
+                              PopupMenuItem(
+                                value: 'disable',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.power_settings_new,
+                                      size: 16,
+                                      color: semantic.danger,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      tr('networkProxy.throttleDisableNow'),
+                                      style: TextStyle(color: semantic.danger),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const PopupMenuDivider(height: 8),
+                            PopupMenuItem(
+                              value: 'configure',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.tune, size: 16),
+                                  const SizedBox(width: 8),
+                                  Text(tr('networkProxy.throttleOpenSettings')),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     );
                   },
                 ),
@@ -3605,6 +4060,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 final summaryParts = <String>[];
                 final compact = _throttle.formatCompactSummary(
                   offlineLabel: tr('networkProxy.throttleOfflineShort'),
+                  blackholeLabel: tr('networkProxy.throttleBlackholeShort'),
                 );
                 if (compact.isNotEmpty) summaryParts.add(compact);
                 if (_throttle.targetClientId.isNotEmpty) {
@@ -3620,9 +4076,30 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   );
                 }
                 if (_throttle.hostPattern.isNotEmpty) {
-                  summaryParts.add(_throttle.hostPattern);
+                  summaryParts.add(
+                    _throttle.hostMode == 'exclude'
+                        ? '${tr('networkProxy.throttleScopeHostExcludePrefix')}: ${_throttle.hostPattern}'
+                        : _throttle.hostPattern,
+                  );
                 }
                 final summaryText = summaryParts.join(' · ');
+                final flashActive = _flashDropRemainingSec > 0;
+                final armedOnly = !running && !flashActive;
+                final bannerColor =
+                    armedOnly ? semantic.warning : semantic.danger;
+                final bannerText = flashActive
+                    ? tr('networkProxy.throttleFlashDropBanner', {
+                        'sec': '$_flashDropRemainingSec',
+                      })
+                    : (armedOnly
+                        ? tr('networkProxy.throttleArmedBanner', {
+                            'summary':
+                                summaryText.isNotEmpty ? summaryText : 'ON',
+                          })
+                        : tr('networkProxy.throttleActiveBanner', {
+                            'summary':
+                                summaryText.isNotEmpty ? summaryText : 'ON',
+                          }));
                 return Container(
                   key: const ValueKey('network_proxy_throttle_banner'),
                   width: double.infinity,
@@ -3631,46 +4108,81 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     vertical: 7,
                   ),
                   decoration: BoxDecoration(
-                    color: semantic.danger.withValues(alpha: 0.09),
+                    color: bannerColor.withValues(alpha: 0.09),
                     border: Border(
                       bottom: BorderSide(
-                        color: semantic.danger.withValues(alpha: 0.3),
+                        color: bannerColor.withValues(alpha: 0.3),
                       ),
                     ),
                   ),
                   child: Row(
                     children: [
                       Icon(
-                        Icons.network_check,
+                        flashActive
+                            ? Icons.wifi_off
+                            : (armedOnly
+                                ? Icons.schedule
+                                : Icons.network_check),
                         size: 17,
-                        color: semantic.danger,
+                        color: bannerColor,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          tr('networkProxy.throttleActiveBanner', {
-                            'summary':
-                                summaryText.isNotEmpty ? summaryText : 'ON',
-                          }),
+                          bannerText,
                           style: TextStyle(
                             fontSize: AppFontSize.subtitle,
                             fontWeight: FontWeight.w600,
-                            color: semantic.danger,
+                            color: bannerColor,
                           ),
                         ),
                       ),
+                      if (running && _throttleStats.matched > 0) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          key: const ValueKey(
+                            'network_proxy_throttle_stats_pill',
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: bannerColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            tr('networkProxy.throttleStatsSummary', {
+                              'matched': '${_throttleStats.matched}',
+                              'dropped': '${_throttleStats.dropped}',
+                            }),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: bannerColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 4),
                       TextButton.icon(
                         key: const ValueKey('network_proxy_throttle_banner_off'),
                         onPressed: _throttleBusy
                             ? null
-                            : () => _saveThrottleProfile(
-                                  _throttle.copyWith(
-                                    enabled: false,
-                                    preset: 'off',
-                                  ),
-                                ),
+                            : () {
+                                if (flashActive) {
+                                  _finishFlashDrop();
+                                } else {
+                                  _saveThrottleProfile(
+                                    _throttle.copyWith(
+                                      enabled: false,
+                                      preset: 'off',
+                                    ),
+                                  );
+                                }
+                              },
                         style: TextButton.styleFrom(
-                          foregroundColor: semantic.danger,
+                          foregroundColor: bannerColor,
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),

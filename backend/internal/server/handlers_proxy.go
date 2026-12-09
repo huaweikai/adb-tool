@@ -86,6 +86,7 @@ func (s *Server) handleProxyStatus(w http.ResponseWriter, r *http.Request) {
 		"ruleCount":        len(s.proxyServer.Rules().GetAll()),
 		"passthroughCount": len(s.proxyServer.Passthrough().GetAll()),
 		"throttle":         s.proxyServer.Throttle().Get(),
+		"throttleStats":    s.proxyServer.Throttle().Stats(),
 	})
 }
 
@@ -311,9 +312,10 @@ func (s *Server) handleProxyThrottle(w http.ResponseWriter, r *http.Request) {
 		}
 		saved := s.proxyServer.Throttle().Set(req)
 		Log.Add("proxy throttle updated", fmt.Sprintf(
-			"enabled=%v preset=%s delay=%d..%dms down=%dKB/s up=%dKB/s drop=%d%%(%s) client=%s host=%s",
+			"enabled=%v preset=%s delay=%d..%dms down=%dKB/s up=%dKB/s shared=%v drop=%d%%(%s) client=%s host=%s(%s)",
 			saved.Enabled, saved.Preset, saved.MinDelayMs, saved.MaxDelayMs,
-			saved.DownloadKbps, saved.UploadKbps, saved.DropRatePct, saved.DropMode, saved.TargetClientID, saved.HostPattern,
+			saved.DownloadKbps, saved.UploadKbps, saved.SharedBandwidth, saved.DropRatePct, saved.DropMode,
+			saved.TargetClientID, saved.HostPattern, saved.HostMode,
 		), nil, 0)
 		writeJSON(w, saved)
 
