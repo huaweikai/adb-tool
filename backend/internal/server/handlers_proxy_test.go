@@ -276,3 +276,105 @@ func TestProxyHandlersCAManagement(t *testing.T) {
 		t.Fatalf("expected 200 on CA delete, got %d", wDel.Code)
 	}
 }
+
+func TestProxyHandlersPassthroughCRUD(t *testing.T) {
+	s := newTestProxyServer(t)
+
+	// Add host
+	addBody, _ := json.Marshal(map[string]string{"host": "*.alipay.com"})
+	wAdd := httptest.NewRecorder()
+	s.handleProxyPassthrough(wAdd, httptest.NewRequest(http.MethodPost, "/api/proxy/passthrough", bytes.NewReader(addBody)))
+	if wAdd.Code != http.StatusOK {
+		t.Fatalf("expected 200 on add passthrough, got %d", wAdd.Code)
+	}
+
+	// Get hosts
+	wGet := httptest.NewRecorder()
+	s.handleProxyPassthrough(wGet, httptest.NewRequest(http.MethodGet, "/api/proxy/passthrough", nil))
+	if wGet.Code != http.StatusOK {
+		t.Fatalf("expected 200 on get passthrough, got %d", wGet.Code)
+	}
+	if !strings.Contains(wGet.Body.String(), "*.alipay.com") {
+		t.Fatalf("expected *.alipay.com in response, got %s", wGet.Body.String())
+	}
+
+	// Delete host
+	wDel := httptest.NewRecorder()
+	s.handleProxyPassthrough(wDel, httptest.NewRequest(http.MethodDelete, "/api/proxy/passthrough?host=*.alipay.com", nil))
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("expected 200 on delete passthrough, got %d", wDel.Code)
+	}
+	if strings.Contains(wDel.Body.String(), "alipay.com") {
+		t.Fatalf("expected alipay.com removed, got %s", wDel.Body.String())
+	}
+}
+
+func TestProxyHandlersRulesImport(t *testing.T) {
+	s := newTestProxyServer(t)
+
+	// Seed one rule
+	s.proxyServer.Rules().Save(&proxy.MockRule{
+		ID:         "r1",
+		Name:       "Original",
+		Enabled:    true,
+		URLPattern: "/api/a",
+		Action:     "mock",
+		MockStatus: 200,
+	})
+
+	// Merge import updating r1 and adding r2
+	payload := map[string]interface{}{
+		"replace": false,
+		"rules": []proxy.MockRule{
+			{
+				ID:         "r1",
+				Name:       "Updated R1",
+				Enabled:    true,
+				URLPattern: "/api/a",
+				Action:     "mock",
+				MockStatus: 201,
+			},
+			{
+				Name:       "Imported Fault",
+				Enabled:    true,
+				URLPattern: "/api/b",
+				Action:     "fault",
+				FaultType:  "delay",
+				DelayMs:    1500,
+			},
+		},
+	}
+	body, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	s.handleProxyRulesImport(w, httptest.NewRequest(http.MethodPost, "/api/proxy/rules/import", bytes.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on rules import, got %d: %s", w.Code, w.Body.String())
+	}
+	all := s.proxyServer.Rules().GetAll()
+	if len(all) != 2 {
+		t.Fatalf("expected 2 rules after merge import, got %d", len(all))
+	}
+	if all[0].Name != "Updated R1" || all[0].MockStatus != 201 {
+		t.Fatalf("expected r1 updated, got %+v", all[0])
+	}
+	if all[1].ID == "" || all[1].DelayMs != 1500 {
+		t.Fatalf("expected second imported rule with generated ID and delayMs=1500, got %+v", all[1])
+	}
+
+	// Replace mode with raw array wrapped with replace=true
+	replacePayload := map[string]interface{}{
+		"replace": true,
+		"rules": []proxy.MockRule{
+			{Name: "Only One", Enabled: true, URLPattern: "/only", Action: "mock", MockStatus: 200},
+		},
+	}
+	body2, _ := json.Marshal(replacePayload)
+	w2 := httptest.NewRecorder()
+	s.handleProxyRulesImport(w2, httptest.NewRequest(http.MethodPost, "/api/proxy/rules/import", bytes.NewReader(body2)))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 on replace import, got %d", w2.Code)
+	}
+	if len(s.proxyServer.Rules().GetAll()) != 1 {
+		t.Fatalf("expected 1 rule after replace import, got %d", len(s.proxyServer.Rules().GetAll()))
+	}
+}

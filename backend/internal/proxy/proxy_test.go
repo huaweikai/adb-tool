@@ -315,3 +315,92 @@ func TestImportAndResetCustomCA(t *testing.T) {
 		t.Fatalf("expected 1 CA after delete, got %d", len(srv.ListCAs()))
 	}
 }
+
+func TestFaultInjectionAndDelayRules(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "proxy_fault_test_*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	srv, err := NewServer(Config{Port: 0, StorageDir: tempDir, MaxHistory: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+
+	// 1. Timeout fault rule
+	srv.Rules().Save(&MockRule{
+		Name:       "Simulate Timeout",
+		Enabled:    true,
+		URLPattern: "/api/timeout",
+		Action:     "fault",
+		FaultType:  "timeout",
+		DelayMs:    35,
+	})
+	u1, _ := url.Parse("https://api.example.com/api/timeout")
+	f1 := &mitmproxy.Flow{
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: "GET", URL: u1, Header: make(http.Header)},
+	}
+	start := time.Now()
+	addon.Request(f1)
+	elapsed := time.Since(start)
+	if elapsed < 30*time.Millisecond {
+		t.Fatalf("expected >=30ms artificial delay, got %v", elapsed)
+	}
+	if f1.Response == nil || f1.Response.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("expected 504 timeout response, got %+v", f1.Response)
+	}
+
+	// 2. Drop fault rule
+	srv.Rules().Save(&MockRule{
+		Name:       "Simulate Drop",
+		Enabled:    true,
+		URLPattern: "/api/drop",
+		Action:     "fault",
+		FaultType:  "drop",
+	})
+	u2, _ := url.Parse("https://api.example.com/api/drop")
+	f2 := &mitmproxy.Flow{
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: "POST", URL: u2, Header: make(http.Header)},
+	}
+	addon.Request(f2)
+	if f2.Response == nil || f2.Response.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 drop response, got %+v", f2.Response)
+	}
+
+	// 3. Pass-through delay fault rule (applied in Response phase)
+	srv.Rules().Save(&MockRule{
+		Name:       "Slow Feed",
+		Enabled:    true,
+		URLPattern: "/api/slow",
+		Action:     "fault",
+		FaultType:  "delay",
+		DelayMs:    40,
+	})
+	u3, _ := url.Parse("https://api.example.com/api/slow")
+	f3 := &mitmproxy.Flow{
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: "GET", URL: u3, Header: make(http.Header)},
+	}
+	addon.Request(f3)
+	if f3.Response != nil {
+		t.Fatalf("delay-only fault should not block Request phase")
+	}
+	f3.Response = &mitmproxy.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       []byte(`{"ok":true}`),
+	}
+	start = time.Now()
+	addon.Response(f3)
+	elapsed = time.Since(start)
+	if elapsed < 35*time.Millisecond {
+		t.Fatalf("expected >=35ms delay in Response phase, got %v", elapsed)
+	}
+	if f3.Response.Header.Get("X-Rewritten-By") != "ADB-Tool-Proxy" {
+		t.Fatalf("expected X-Rewritten-By header on delayed response")
+	}
+}

@@ -18,7 +18,7 @@ type MockRule struct {
 	Method      string            `json:"method"`      // "GET", "POST", etc. (empty string means any)
 	URLPattern  string            `json:"urlPattern"`  // Substring or regex pattern
 	IsRegex     bool              `json:"isRegex"`     // True if urlPattern is regex
-	Action      string            `json:"action"`                // "mock", "json_patch", or "rewrite"
+	Action      string            `json:"action"`                // "mock", "json_patch", "rewrite", or "fault"
 	MockStatus  int               `json:"mockStatus"`            // HTTP status code for "mock" (e.g. 200, 403, 500)
 	MockHeaders map[string]string `json:"mockHeaders"`           // e.g. {"Content-Type": "application/json"}
 	MockBody    string            `json:"mockBody"`              // Custom response body content
@@ -26,6 +26,8 @@ type MockRule struct {
 	ReplaceText string            `json:"replaceText"`           // For "rewrite": replacement string
 	NewStatus   int               `json:"newStatus"`             // For "rewrite" / "json_patch": optional new status code (0 to keep original)
 	JSONPatches []JSONPatchOp     `json:"jsonPatches,omitempty"` // For "json_patch": list of field-level JSONPath modifications
+	DelayMs     int               `json:"delayMs,omitempty"`     // Optional artificial latency in ms (0..120000)
+	FaultType   string            `json:"faultType,omitempty"`   // For "fault": "delay", "timeout", or "drop"
 	CreatedAt   int64             `json:"createdAt"`
 	UpdatedAt   int64             `json:"updatedAt"`
 
@@ -139,6 +141,54 @@ func (s *RuleStore) Delete(id string) bool {
 	s.rules = append(s.rules[:idx], s.rules[idx+1:]...)
 	_ = s.save()
 	return true
+}
+
+// Import batch-inserts or updates rules (merging by ID unless replace is true).
+func (s *RuleStore) Import(incoming []*MockRule, replace bool) []*MockRule {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UnixMilli()
+	if replace {
+		s.rules = make([]*MockRule, 0, len(incoming))
+	}
+
+	for _, rule := range incoming {
+		if rule == nil {
+			continue
+		}
+		cloned := *rule
+		if strings.TrimSpace(cloned.ID) == "" {
+			cloned.ID = "rule_" + time.Now().Format("20060102150405") + "_" + randomString(6)
+		}
+		if cloned.CreatedAt == 0 {
+			cloned.CreatedAt = now
+		}
+		cloned.UpdatedAt = now
+		cloned.compiledRegex = nil
+		if cloned.IsRegex && cloned.URLPattern != "" {
+			if re, err := regexp.Compile(cloned.URLPattern); err == nil {
+				cloned.compiledRegex = re
+			}
+		}
+
+		updatedExisting := false
+		for i, existing := range s.rules {
+			if existing.ID == cloned.ID {
+				s.rules[i] = &cloned
+				updatedExisting = true
+				break
+			}
+		}
+		if !updatedExisting {
+			s.rules = append(s.rules, &cloned)
+		}
+	}
+
+	_ = s.save()
+	res := make([]*MockRule, len(s.rules))
+	copy(res, s.rules)
+	return res
 }
 
 func (r *MockRule) matchesRequest(method, reqURL string) bool {

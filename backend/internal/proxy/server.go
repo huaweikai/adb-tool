@@ -26,28 +26,30 @@ func init() {
 
 // Server wraps go-mitmproxy for cross-platform HTTP/HTTPS capture and mocking.
 type Server struct {
-	caRootPath string
-	ruleStore  *RuleStore
-	sessionBuf *SessionStore
-	port       int
+	caRootPath       string
+	ruleStore        *RuleStore
+	passthroughStore *PassthroughStore
+	sessionBuf       *SessionStore
+	port             int
 	mitmProxy  *mitmproxy.Proxy
 	ca         *CA
 	running    int32
 	errLogger  func(msg string, err error)
+	errLogMu   sync.RWMutex
 	mu         sync.Mutex
 }
 
 // SetErrorLogger configures an optional callback for runtime proxy errors.
 func (s *Server) SetErrorLogger(fn func(msg string, err error)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.errLogMu.Lock()
+	defer s.errLogMu.Unlock()
 	s.errLogger = fn
 }
 
 func (s *Server) logErr(msg string, err error) {
-	s.mu.Lock()
+	s.errLogMu.RLock()
 	fn := s.errLogger
-	s.mu.Unlock()
+	s.errLogMu.RUnlock()
 	if fn != nil {
 		fn(msg, err)
 	}
@@ -77,13 +79,15 @@ func NewServer(cfg Config) (*Server, error) {
 	_ = os.MkdirAll(caDir, 0700)
 
 	ruleStore := NewRuleStore(cfg.StorageDir)
+	passthroughStore := NewPassthroughStore(cfg.StorageDir)
 	sessionBuf := NewSessionStore(cfg.MaxHistory)
 
 	srv := &Server{
-		caRootPath: caDir,
-		ruleStore:  ruleStore,
-		sessionBuf: sessionBuf,
-		port:       cfg.Port,
+		caRootPath:       caDir,
+		ruleStore:        ruleStore,
+		passthroughStore: passthroughStore,
+		sessionBuf:       sessionBuf,
+		port:             cfg.Port,
 	}
 	srv.initCAStore()
 	return srv, nil
@@ -455,6 +459,11 @@ func (s *Server) Rules() *RuleStore {
 	return s.ruleStore
 }
 
+// Passthrough returns the SSL passthrough allowlist store.
+func (s *Server) Passthrough() *PassthroughStore {
+	return s.passthroughStore
+}
+
 // Sessions returns the SessionStore instance.
 func (s *Server) Sessions() *SessionStore {
 	return s.sessionBuf
@@ -503,6 +512,16 @@ func (s *Server) Start(port int) error {
 
 	addon := &proxyAddon{server: s}
 	p.AddAddon(addon)
+	p.SetShouldInterceptRule(func(req *http.Request) bool {
+		if req == nil || s.passthroughStore == nil {
+			return true
+		}
+		host := req.Host
+		if host == "" && req.URL != nil {
+			host = req.URL.Host
+		}
+		return !s.passthroughStore.ShouldPassthrough(host)
+	})
 
 	cert := p.GetCertificate()
 	s.ca = NewCAFromCert(&cert)
@@ -606,7 +625,23 @@ func (a *proxyAddon) Requestheaders(f *mitmproxy.Flow) {
 	}
 }
 
-// Request handles intercepted requests, matching Mock rules.
+func clampDelayMs(ms int) int {
+	if ms <= 0 {
+		return 0
+	}
+	if ms > 120000 {
+		return 120000
+	}
+	return ms
+}
+
+func applyArtificialDelay(ms int) {
+	if clamped := clampDelayMs(ms); clamped > 0 {
+		time.Sleep(time.Duration(clamped) * time.Millisecond)
+	}
+}
+
+// Request handles intercepted requests, matching Fault and Mock rules.
 func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 	if f.Response != nil {
 		return
@@ -619,8 +654,55 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 	}
 
 	fullURL := f.Request.URL.String()
+
+	// Check request-blocking fault rules ("drop" or "timeout") first.
+	for _, faultRule := range a.server.ruleStore.MatchAllByActions(f.Request.Method, fullURL, "fault") {
+		ft := strings.ToLower(strings.TrimSpace(faultRule.FaultType))
+		if ft != "drop" && ft != "timeout" {
+			continue
+		}
+		applyArtificialDelay(faultRule.DelayMs)
+
+		header := make(http.Header)
+		header.Set("X-Mocked-By", "ADB-Tool-Proxy")
+		header.Set("Content-Type", "application/json; charset=utf-8")
+
+		if ft == "drop" {
+			bodyBytes := []byte(`{"error":"connection dropped by ADB Tool fault rule"}`)
+			header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+			f.Response = &mitmproxy.Response{
+				StatusCode: http.StatusBadGateway,
+				Header:     header,
+				Body:       bodyBytes,
+			}
+			sess := a.flowToSession(f, true, faultRule.Name)
+			sess.StatusText = "Fault Dropped"
+			a.server.sessionBuf.Add(sess)
+
+			if f.ConnContext != nil && f.ConnContext.ClientConn != nil && f.ConnContext.ClientConn.Conn != nil {
+				_ = f.ConnContext.ClientConn.Conn.Close()
+			}
+			return
+		}
+
+		// ft == "timeout"
+		bodyBytes := []byte(`{"error":"simulated gateway timeout by ADB Tool fault rule"}`)
+		header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+		f.Response = &mitmproxy.Response{
+			StatusCode: http.StatusGatewayTimeout,
+			Header:     header,
+			Body:       bodyBytes,
+		}
+		sess := a.flowToSession(f, true, faultRule.Name)
+		sess.StatusText = "Fault Timeout"
+		a.server.sessionBuf.Add(sess)
+		return
+	}
+
 	matchedRule := a.server.ruleStore.MatchByActions(f.Request.Method, fullURL, "mock")
 	if matchedRule != nil {
+		applyArtificialDelay(matchedRule.DelayMs)
+
 		header := make(http.Header)
 		for k, v := range matchedRule.MockHeaders {
 			lowerKey := strings.ToLower(strings.TrimSpace(k))
@@ -652,7 +734,7 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 	}
 }
 
-// Response handles responses from upstream servers, matching Rewrite / JSON Patch rules and recording sessions.
+// Response handles responses from upstream servers, matching Rewrite / JSON Patch / Delay rules and recording sessions.
 func (a *proxyAddon) Response(f *mitmproxy.Flow) {
 	if f == nil || f.Response == nil {
 		return
@@ -662,24 +744,50 @@ func (a *proxyAddon) Response(f *mitmproxy.Flow) {
 	}
 
 	fullURL := f.Request.URL.String()
-	matchedRules := a.server.ruleStore.MatchAllByActions(f.Request.Method, fullURL, "json_patch", "rewrite")
+	matchedRules := a.server.ruleStore.MatchAllByActions(f.Request.Method, fullURL, "json_patch", "rewrite", "fault")
 	isMocked := false
+	bodyModified := false
 	var matchedNames []string
+	totalDelayMs := 0
 
 	if len(matchedRules) > 0 {
-		// Automatically decodes gzip, brotli, deflate, or zstd once before modification
-		f.Response.ReplaceToDecodedBody()
+		needsDecode := false
+		for _, rule := range matchedRules {
+			if rule.Action == "json_patch" || rule.Action == "rewrite" {
+				needsDecode = true
+				break
+			}
+		}
+		if needsDecode {
+			// Automatically decodes gzip, brotli, deflate, or zstd once before modification
+			f.Response.ReplaceToDecodedBody()
+		}
+
 		for _, rule := range matchedRules {
 			switch rule.Action {
+			case "fault":
+				ft := strings.ToLower(strings.TrimSpace(rule.FaultType))
+				if ft == "" || ft == "delay" {
+					if rule.DelayMs > 0 {
+						totalDelayMs += rule.DelayMs
+						isMocked = true
+						matchedNames = append(matchedNames, rule.Name)
+					}
+				}
 			case "json_patch":
 				ruleApplied := false
 				patched, changed, err := ApplyJSONPatches(f.Response.Body, rule.JSONPatches)
 				if err == nil && changed {
 					f.Response.Body = patched
+					bodyModified = true
 					ruleApplied = true
 				}
 				if rule.NewStatus > 0 {
 					f.Response.StatusCode = rule.NewStatus
+					ruleApplied = true
+				}
+				if rule.DelayMs > 0 {
+					totalDelayMs += rule.DelayMs
 					ruleApplied = true
 				}
 				if ruleApplied {
@@ -693,19 +801,28 @@ func (a *proxyAddon) Response(f *mitmproxy.Flow) {
 						[]byte(rule.FindText),
 						[]byte(rule.ReplaceText),
 					)
+					bodyModified = true
 				}
 				if rule.NewStatus > 0 {
 					f.Response.StatusCode = rule.NewStatus
 				} else if rule.MockStatus > 0 {
 					f.Response.StatusCode = rule.MockStatus
 				}
+				if rule.DelayMs > 0 {
+					totalDelayMs += rule.DelayMs
+				}
 				isMocked = true
 				matchedNames = append(matchedNames, rule.Name)
 			}
 		}
+		if totalDelayMs > 0 {
+			applyArtificialDelay(totalDelayMs)
+		}
 		if isMocked {
 			f.Response.Header.Set("X-Rewritten-By", "ADB-Tool-Proxy")
-			f.Response.Header.Set("Content-Length", strconv.Itoa(len(f.Response.Body)))
+			if bodyModified {
+				f.Response.Header.Set("Content-Length", strconv.Itoa(len(f.Response.Body)))
+			}
 		}
 	}
 

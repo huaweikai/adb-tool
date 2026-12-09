@@ -79,11 +79,12 @@ func (s *Server) handleProxyStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, map[string]interface{}{
-		"running":      s.proxyServer.IsRunning(),
-		"port":         s.proxyServer.Port(),
-		"lanIps":       proxy.GetLocalIPs(),
-		"sessionCount": s.proxyServer.Sessions().Count(),
-		"ruleCount":    len(s.proxyServer.Rules().GetAll()),
+		"running":          s.proxyServer.IsRunning(),
+		"port":             s.proxyServer.Port(),
+		"lanIps":           proxy.GetLocalIPs(),
+		"sessionCount":     s.proxyServer.Sessions().Count(),
+		"ruleCount":        len(s.proxyServer.Rules().GetAll()),
+		"passthroughCount": len(s.proxyServer.Passthrough().GetAll()),
 	})
 }
 
@@ -159,6 +160,103 @@ func (s *Server) handleProxyRules(w http.ResponseWriter, r *http.Request) {
 		}
 		ok := s.proxyServer.Rules().Delete(id)
 		writeJSON(w, map[string]interface{}{"ok": ok})
+
+	default:
+		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (s *Server) handleProxyRulesImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	defer r.Body.Close()
+
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	var raw json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var rules []*proxy.MockRule
+	replace := false
+
+	trimmed := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal(raw, &rules); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid rules array: "+err.Error())
+			return
+		}
+	} else {
+		var payload struct {
+			Rules   []*proxy.MockRule `json:"rules"`
+			Replace bool              `json:"replace"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid import payload: "+err.Error())
+			return
+		}
+		rules = payload.Rules
+		replace = payload.Replace
+	}
+
+	updated := s.proxyServer.Rules().Import(rules, replace)
+	Log.Add("proxy rules imported", fmt.Sprintf("imported=%d total=%d replace=%v", len(rules), len(updated), replace), nil, 0)
+	writeJSON(w, map[string]interface{}{
+		"imported": len(rules),
+		"rules":    updated,
+	})
+}
+
+func (s *Server) handleProxyPassthrough(w http.ResponseWriter, r *http.Request) {
+	if s.proxyServer == nil || s.proxyServer.Passthrough() == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, map[string]interface{}{
+			"hosts": s.proxyServer.Passthrough().GetAll(),
+		})
+
+	case http.MethodPost:
+		defer r.Body.Close()
+		var req struct {
+			Host  string   `json:"host"`
+			Hosts []string `json:"hosts"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		var updated []string
+		if req.Hosts != nil {
+			updated = s.proxyServer.Passthrough().SetAll(req.Hosts)
+		} else if strings.TrimSpace(req.Host) != "" {
+			updated = s.proxyServer.Passthrough().Add(req.Host)
+		} else {
+			writeAPIError(w, http.StatusBadRequest, "host or hosts required")
+			return
+		}
+		Log.Add("proxy passthrough updated", fmt.Sprintf("count=%d", len(updated)), nil, 0)
+		writeJSON(w, map[string]interface{}{"hosts": updated})
+
+	case http.MethodDelete:
+		host := strings.TrimSpace(r.URL.Query().Get("host"))
+		if host == "" {
+			writeAPIError(w, http.StatusBadRequest, "host required")
+			return
+		}
+		updated := s.proxyServer.Passthrough().Remove(host)
+		Log.Add("proxy passthrough removed", host, nil, 0)
+		writeJSON(w, map[string]interface{}{"hosts": updated})
 
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
