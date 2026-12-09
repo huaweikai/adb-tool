@@ -727,10 +727,12 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
   late final TextEditingController _bodyCtrl;
   late final TextEditingController _findCtrl;
   late final TextEditingController _replaceCtrl;
+  late final TextEditingController _delayCtrl;
   final TextEditingController _sourceFindCtrl = TextEditingController();
   final FocusNode _bodyFocusNode = FocusNode();
 
   late String _action;
+  late String _faultType;
   late bool _isRegex;
   late bool _enabled;
 
@@ -775,8 +777,14 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
 
     _findCtrl = TextEditingController(text: initial?.findText ?? '');
     _replaceCtrl = TextEditingController(text: initial?.replaceText ?? '');
+    _delayCtrl = TextEditingController(
+      text: (initial != null && initial.delayMs > 0)
+          ? initial.delayMs.toString()
+          : '',
+    );
 
     _action = initial?.action ?? 'mock';
+    _faultType = initial?.faultType ?? 'delay';
     _isRegex = initial?.isRegex ?? false;
     _enabled = initial?.enabled ?? true;
 
@@ -811,6 +819,7 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
     _bodyCtrl.dispose();
     _findCtrl.dispose();
     _replaceCtrl.dispose();
+    _delayCtrl.dispose();
     _sourceFindCtrl.dispose();
     _bodyFocusNode.dispose();
     for (final row in _patchRows) {
@@ -1030,6 +1039,9 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
         }
       }
 
+      final parsedDelay = (int.tryParse(_delayCtrl.text.trim()) ?? 0)
+          .clamp(0, 120000);
+
       final rule = MockRule(
         id: widget.initial?.id ??
             'rule_${DateTime.now().millisecondsSinceEpoch}',
@@ -1046,6 +1058,8 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
         replaceText: _replaceCtrl.text,
         newStatus: int.tryParse(_newStatusCtrl.text.trim()) ?? 0,
         jsonPatches: _action == 'json_patch' ? patches : const [],
+        delayMs: parsedDelay,
+        faultType: _action == 'fault' ? _faultType : 'delay',
       );
 
       final saved = await widget.onSave(rule);
@@ -1712,6 +1726,140 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
     );
   }
 
+  Widget _buildFaultEditor(ThemeData theme, AppSemanticColors semantic) {
+    Widget buildOption({
+      required String value,
+      required String title,
+      required String desc,
+      required IconData icon,
+      required Color color,
+    }) {
+      final selected = _faultType == value;
+      return InkWell(
+        key: ValueKey('fault_mode_$value'),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        onTap: () => setState(() => _faultType = value),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: selected ? color.withValues(alpha: 0.1) : semantic.surfaceSubtle,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            border: Border.all(
+              color: selected ? color : semantic.borderSubtle,
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: selected ? color : theme.hintColor),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: AppFontSize.body,
+                        color: selected ? color : null,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      desc,
+                      style: TextStyle(
+                        fontSize: AppFontSize.sm,
+                        color: theme.hintColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                size: 18,
+                color: selected ? color : theme.hintColor,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            tr('networkProxy.faultTypeLabel'),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: AppFontSize.subtitle,
+            ),
+          ),
+          const SizedBox(height: 8),
+          buildOption(
+            value: 'delay',
+            title: tr('networkProxy.faultDelay'),
+            desc: tr('networkProxy.faultDelayDesc'),
+            icon: Icons.hourglass_bottom,
+            color: semantic.warning,
+          ),
+          const SizedBox(height: 8),
+          buildOption(
+            value: 'timeout',
+            title: tr('networkProxy.faultTimeout'),
+            desc: tr('networkProxy.faultTimeoutDesc'),
+            icon: Icons.timer_off_outlined,
+            color: Colors.deepOrange,
+          ),
+          const SizedBox(height: 8),
+          buildOption(
+            value: 'drop',
+            title: tr('networkProxy.faultDrop'),
+            desc: tr('networkProxy.faultDropDesc'),
+            icon: Icons.wifi_off,
+            color: semantic.danger,
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  key: const ValueKey('rule_delay_ms_input'),
+                  controller: _delayCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: tr('networkProxy.ruleDelayMs'),
+                    hintText: '0',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              for (final preset in const [0, 500, 2000, 5000])
+                ActionChip(
+                  label: Text(preset == 0 ? '0ms' : (preset >= 1000 ? '${preset ~/ 1000}s' : '${preset}ms')),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    setState(() {
+                      _delayCtrl.text = preset == 0 ? '' : '$preset';
+                    });
+                  },
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -1742,7 +1890,9 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                     semantic,
                     isNarrowDialog: isNarrowDialog,
                   )
-                : _buildRewriteEditor();
+                : _action == 'fault'
+                    ? _buildFaultEditor(theme, semantic)
+                    : _buildRewriteEditor();
 
         final formFields = <Widget>[
           // Row 1: Rule name + Action + Enabled
@@ -1798,6 +1948,13 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                DropdownMenuItem(
+                  value: 'fault',
+                  child: Text(
+                    tr('networkProxy.actionFault'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
               onChanged: (val) {
                 if (val != null) setState(() => _action = val);
@@ -1848,6 +2005,13 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                         value: 'rewrite',
                         child: Text(
                           tr('networkProxy.actionRewrite'),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'fault',
+                        child: Text(
+                          tr('networkProxy.actionFault'),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -1911,21 +2075,36 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                SizedBox(
-                  width: 165,
-                  child: TextField(
-                    controller:
-                        _action == 'mock' ? _statusCtrl : _newStatusCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: _action == 'mock'
-                          ? tr('networkProxy.ruleMockStatus')
-                          : tr('networkProxy.ruleNewStatus'),
-                      border: const OutlineInputBorder(),
-                      isDense: true,
+                if (_action != 'fault')
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      controller:
+                          _action == 'mock' ? _statusCtrl : _newStatusCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: _action == 'mock'
+                            ? tr('networkProxy.ruleMockStatus')
+                            : tr('networkProxy.ruleNewStatus'),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
                   ),
-                ),
+                if (_action != 'fault')
+                  SizedBox(
+                    width: 120,
+                    child: TextField(
+                      controller: _delayCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: tr('networkProxy.ruleDelayMs'),
+                        hintText: '0',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1945,7 +2124,7 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
             Row(
               children: [
                 SizedBox(
-                  width: 96,
+                  width: 90,
                   child: TextField(
                     controller: _methodCtrl,
                     decoration: const InputDecoration(
@@ -1956,7 +2135,7 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     controller: _patternCtrl,
@@ -1968,22 +2147,38 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 165,
-                  child: TextField(
-                    controller:
-                        _action == 'mock' ? _statusCtrl : _newStatusCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: _action == 'mock'
-                          ? tr('networkProxy.ruleMockStatus')
-                          : tr('networkProxy.ruleNewStatus'),
-                      border: const OutlineInputBorder(),
-                      isDense: true,
+                if (_action != 'fault') ...[
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 135,
+                    child: TextField(
+                      controller:
+                          _action == 'mock' ? _statusCtrl : _newStatusCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: _action == 'mock'
+                            ? tr('networkProxy.ruleMockStatus')
+                            : tr('networkProxy.ruleNewStatus'),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 108,
+                    child: TextField(
+                      controller: _delayCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: tr('networkProxy.ruleDelayMs'),
+                        hintText: '0',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(width: 4),
                 Checkbox(
                   value: _isRegex,

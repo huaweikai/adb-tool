@@ -43,6 +43,20 @@ bool doesProxyMatchServer(
   return false;
 }
 
+/// Returns online Android targets whose active proxy currently points to this
+/// proxy server (either via `127.0.0.1:<port>` reverse or any local LAN IP).
+List<AndroidProxyTarget> collectTargetsUsingCurrentProxy({
+  required List<AndroidProxyTarget> targets,
+  required Map<String, String> deviceProxies,
+  required int port,
+  required List<String> lanIps,
+}) {
+  return targets.where((t) {
+    final proxy = deviceProxies[t.stableSerial];
+    return doesProxyMatchServer(proxy, port: port, lanIps: lanIps);
+  }).toList();
+}
+
 DeviceTransportType _resolveAndroidTransport(Device d) {
   switch (d.transport) {
     case 'usb':

@@ -451,5 +451,59 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('Fault rule editor configures faultType and delayMs preset',
+        (tester) async {
+      MockRule? savedRule;
+      await tester.binding.setSurfaceSize(const Size(960, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () {
+                  showMockRuleEditDialog(
+                    ctx,
+                    initial: const MockRule(
+                      name: 'Timeout Test',
+                      urlPattern: '/api/pay',
+                      action: 'fault',
+                      faultType: 'delay',
+                      delayMs: 500,
+                    ),
+                    onSave: (r) async {
+                      savedRule = r;
+                      return r;
+                    },
+                  );
+                },
+                child: const Text('Open Fault'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Fault'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('fault_mode_timeout')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('2s'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(savedRule, isNotNull);
+      expect(savedRule!.action, 'fault');
+      expect(savedRule!.faultType, 'timeout');
+      expect(savedRule!.delayMs, 2000);
+      expect(savedRule!.toJson()['faultType'], 'timeout');
+      expect(savedRule!.toJson()['delayMs'], 2000);
+    });
   });
 }

@@ -178,6 +178,65 @@ mixin NetworkProxyApi on ApiBase {
     return isOk(response);
   }
 
+  Future<List<MockRule>> importMockRules(
+    List<MockRule> rules, {
+    bool replace = false,
+  }) async {
+    final response = await dio.post(
+      '/api/proxy/rules/import',
+      data: {
+        'rules': rules.map((r) => r.toJson()).toList(),
+        'replace': replace,
+      },
+    );
+    throwIfNotOk(response);
+    final data = responseMap(response);
+    final raw = data['rules'];
+    if (raw is List) {
+      return raw.map((e) => MockRule.fromJson(asMap(e))).toList();
+    }
+    return [];
+  }
+
+  Future<List<String>> getPassthroughHosts() async {
+    final response = await dio.get('/api/proxy/passthrough');
+    throwIfNotOk(response);
+    final data = responseMap(response);
+    final raw = data['hosts'];
+    if (raw is List) {
+      return raw.map((e) => e.toString()).toList();
+    }
+    return [];
+  }
+
+  Future<List<String>> addPassthroughHost(String host) async {
+    final response = await dio.post(
+      '/api/proxy/passthrough',
+      data: {'host': host},
+    );
+    throwIfNotOk(response);
+    final data = responseMap(response);
+    final raw = data['hosts'];
+    if (raw is List) {
+      return raw.map((e) => e.toString()).toList();
+    }
+    return [];
+  }
+
+  Future<List<String>> removePassthroughHost(String host) async {
+    final response = await dio.delete(
+      '/api/proxy/passthrough',
+      queryParameters: {'host': host},
+    );
+    throwIfNotOk(response);
+    final data = responseMap(response);
+    final raw = data['hosts'];
+    if (raw is List) {
+      return raw.map((e) => e.toString()).toList();
+    }
+    return [];
+  }
+
   Future<bool> setAdbProxy(
     String serial,
     String host,

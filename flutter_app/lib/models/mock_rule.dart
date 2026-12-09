@@ -55,7 +55,7 @@ class MockRule {
   final String method;
   final String urlPattern;
   final bool isRegex;
-  final String action; // 'mock', 'json_patch', or 'rewrite'
+  final String action; // 'mock', 'json_patch', 'rewrite', or 'fault'
   final int mockStatus;
   final Map<String, String> mockHeaders;
   final String mockBody;
@@ -63,6 +63,8 @@ class MockRule {
   final String replaceText;
   final int newStatus;
   final List<JsonPatchOp> jsonPatches;
+  final int delayMs;
+  final String faultType; // 'delay', 'timeout', or 'drop'
   final int createdAt;
   final int updatedAt;
 
@@ -81,6 +83,8 @@ class MockRule {
     this.replaceText = '',
     this.newStatus = 0,
     this.jsonPatches = const [],
+    this.delayMs = 0,
+    this.faultType = 'delay',
     this.createdAt = 0,
     this.updatedAt = 0,
   });
@@ -120,6 +124,10 @@ class MockRule {
       replaceText: json['replaceText'] as String? ?? '',
       newStatus: (json['newStatus'] as num?)?.toInt() ?? 0,
       jsonPatches: patches,
+      delayMs: (json['delayMs'] as num?)?.toInt() ?? 0,
+      faultType: (json['faultType']?.toString().isNotEmpty == true)
+          ? json['faultType'].toString()
+          : 'delay',
       createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
       updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
     );
@@ -142,6 +150,8 @@ class MockRule {
       'newStatus': newStatus,
       if (jsonPatches.isNotEmpty)
         'jsonPatches': jsonPatches.map((p) => p.toJson()).toList(),
+      if (delayMs > 0) 'delayMs': delayMs,
+      if (action == 'fault' && faultType.isNotEmpty) 'faultType': faultType,
     };
   }
 
@@ -160,6 +170,8 @@ class MockRule {
     String? replaceText,
     int? newStatus,
     List<JsonPatchOp>? jsonPatches,
+    int? delayMs,
+    String? faultType,
   }) {
     return MockRule(
       id: id ?? this.id,
@@ -176,6 +188,8 @@ class MockRule {
       replaceText: replaceText ?? this.replaceText,
       newStatus: newStatus ?? this.newStatus,
       jsonPatches: jsonPatches ?? this.jsonPatches,
+      delayMs: delayMs ?? this.delayMs,
+      faultType: faultType ?? this.faultType,
       createdAt: createdAt,
       updatedAt: updatedAt,
     );

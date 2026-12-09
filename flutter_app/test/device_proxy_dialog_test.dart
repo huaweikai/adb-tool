@@ -573,5 +573,45 @@ void main() {
       expect(find.text('Device Proxy'), findsOneWidget);
       expect(find.text('Device Proxy: Pixel 8'), findsNothing);
     });
+
+    test('collectTargetsUsingCurrentProxy only matches current server targets',
+        () {
+      const targets = [
+        AndroidProxyTarget(
+          stableSerial: 'USB_1',
+          displayName: 'Pixel 8',
+          preferredAdbSerial: 'USB_1',
+          hasUsb: true,
+          hasWifi: false,
+        ),
+        AndroidProxyTarget(
+          stableSerial: 'WIFI_1',
+          displayName: 'Xiaomi 14',
+          preferredAdbSerial: '192.168.1.99:5555',
+          hasUsb: false,
+          hasWifi: true,
+        ),
+        AndroidProxyTarget(
+          stableSerial: 'USB_2',
+          displayName: 'OnePlus 12',
+          preferredAdbSerial: 'USB_2',
+          hasUsb: true,
+          hasWifi: false,
+        ),
+      ];
+
+      final matched = collectTargetsUsingCurrentProxy(
+        targets: targets,
+        deviceProxies: const {
+          'USB_1': '127.0.0.1:8899',
+          'WIFI_1': '192.168.1.10:8899',
+          'USB_2': '10.0.0.5:8888', // other proxy
+        },
+        port: 8899,
+        lanIps: const ['192.168.1.10'],
+      );
+
+      expect(matched.map((e) => e.stableSerial).toList(), ['USB_1', 'WIFI_1']);
+    });
   });
 }
