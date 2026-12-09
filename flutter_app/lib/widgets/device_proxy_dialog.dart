@@ -791,6 +791,37 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
     );
   }
 
+  Future<void> _restartForegroundAppFor(AndroidProxyTarget target) async {
+    setState(() {
+      _busySerials.add(target.stableSerial);
+      _errorMsg = null;
+    });
+    try {
+      final pkg = await _api.restartAdbForegroundApp(
+        target.preferredAdbSerial,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr('networkProxy.restartForegroundAppSuccess', {
+              'device': target.displayName,
+              'pkg': pkg.isNotEmpty ? pkg : 'App',
+            }),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMsg = e.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busySerials.remove(target.stableSerial));
+      }
+    }
+  }
+
   Widget _buildDeviceRow(
     BuildContext context, {
     required AndroidProxyTarget target,
@@ -938,6 +969,15 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
                   tr('networkProxy.deviceProxyApplyCurrent'),
                 ),
               ),
+            IconButton(
+              key: ValueKey(
+                'device_proxy_restart_app_${target.stableSerial}',
+              ),
+              tooltip: tr('networkProxy.restartForegroundAppTooltip'),
+              icon: const Icon(Icons.restart_alt, size: 19),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _restartForegroundAppFor(target),
+            ),
             Tooltip(
               message: (!isOn && !widget.running)
                   ? tr('networkProxy.deviceProxyStartFirstTooltip')

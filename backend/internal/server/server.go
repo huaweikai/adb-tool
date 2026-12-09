@@ -402,6 +402,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/proxy/adb/set", s.handleProxyAdbSet)
 	mux.HandleFunc("POST /api/proxy/adb/clear", s.handleProxyAdbClear)
 	mux.HandleFunc("GET /api/proxy/adb/status", s.handleProxyAdbStatus)
+	mux.HandleFunc("POST /api/proxy/adb/restart-foreground", s.handleProxyAdbRestartForeground)
 
 	mux.HandleFunc("/ws/devices", s.handleDeviceWS)
 	mux.HandleFunc("/api/clear", s.handleClear)

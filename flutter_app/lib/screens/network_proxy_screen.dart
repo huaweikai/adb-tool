@@ -64,6 +64,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   ProxyThrottleStats _throttleStats = const ProxyThrottleStats();
   List<CustomThrottlePreset> _customThrottlePresets = [];
   bool _throttleBusy = false;
+  bool _restartingForegroundApp = false;
   Timer? _flashDropTimer;
   int _flashDropRemainingSec = 0;
   ProxyThrottleProfile? _flashDropRestoreProfile;
@@ -500,6 +501,36 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       return false;
     } finally {
       if (mounted) setState(() => _throttleBusy = false);
+    }
+  }
+
+  Future<void> _restartForegroundApp(AndroidProxyTarget target) async {
+    if (_restartingForegroundApp) return;
+    setState(() => _restartingForegroundApp = true);
+    try {
+      final pkg = await _api.restartAdbForegroundApp(target.preferredAdbSerial);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr('networkProxy.restartForegroundAppSuccess', {
+              'device': target.displayName,
+              'pkg': pkg.isNotEmpty ? pkg : 'App',
+            }),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppSemanticColors.of(context).danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _restartingForegroundApp = false);
     }
   }
 
@@ -4230,6 +4261,115 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       ),
                     ),
                   ),
+                  if (androidTargets.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Builder(
+                      builder: (_) {
+                        final activeProxyTargets = androidTargets
+                            .where(
+                              (t) =>
+                                  isAdbProxyActive(_deviceProxies[t.stableSerial]),
+                            )
+                            .toList();
+                        final candidates = activeProxyTargets.isNotEmpty
+                            ? activeProxyTargets
+                            : androidTargets;
+                        if (candidates.length == 1) {
+                          final target = candidates.first;
+                          return Tooltip(
+                            message:
+                                tr('networkProxy.restartForegroundAppTooltip'),
+                            child: TextButton.icon(
+                              key: const ValueKey(
+                                'network_proxy_restart_fg_app_btn',
+                              ),
+                              onPressed: _restartingForegroundApp
+                                  ? null
+                                  : () => _restartForegroundApp(target),
+                              style: TextButton.styleFrom(
+                                foregroundColor: semantic.warning,
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              icon: _restartingForegroundApp
+                                  ? SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: semantic.warning,
+                                      ),
+                                    )
+                                  : const Icon(Icons.restart_alt, size: 16),
+                              label: Text(
+                                tr('networkProxy.restartForegroundAppBtn'),
+                              ),
+                            ),
+                          );
+                        }
+                        return PopupMenuButton<AndroidProxyTarget>(
+                          key: const ValueKey(
+                            'network_proxy_restart_fg_app_btn',
+                          ),
+                          enabled: !_restartingForegroundApp,
+                          tooltip:
+                              tr('networkProxy.restartForegroundAppTooltip'),
+                          onSelected: _restartForegroundApp,
+                          itemBuilder: (_) => candidates
+                              .map(
+                                (t) => PopupMenuItem<AndroidProxyTarget>(
+                                  value: t,
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.phone_android, size: 16),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          t.displayName,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.restart_alt,
+                                  size: 16,
+                                  color: semantic.warning,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  tr('networkProxy.restartForegroundAppBtn'),
+                                  style: TextStyle(
+                                    fontSize: AppFontSize.subtitle,
+                                    fontWeight: FontWeight.w600,
+                                    color: semantic.warning,
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.arrow_drop_down,
+                                  size: 16,
+                                  color: semantic.warning,
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                   const SizedBox(width: 4),
                   IconButton(
                     tooltip: tr('networkProxy.dismissTip'),

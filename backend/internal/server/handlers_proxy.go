@@ -736,3 +736,43 @@ func (s *Server) handleProxyAdbStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]interface{}{"proxy": proxyVal})
 }
+
+func (s *Server) handleProxyAdbRestartForeground(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	defer r.Body.Close()
+
+	var req struct {
+		Serial      string `json:"serial"`
+		PackageName string `json:"packageName"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Serial = strings.TrimSpace(req.Serial)
+	req.PackageName = strings.TrimSpace(req.PackageName)
+	if req.Serial == "" {
+		writeAPIError(w, http.StatusBadRequest, "serial required")
+		return
+	}
+	if strings.HasPrefix(req.Serial, "ios:") {
+		writeAPIError(w, http.StatusBadRequest, "restarting foreground app is only supported for Android devices")
+		return
+	}
+
+	pkg, component, err := s.adb.RestartForegroundApp(r.Context(), req.Serial, req.PackageName)
+	if err != nil {
+		Log.Add("adb restart foreground app error", fmt.Sprintf("device=%s err=%v", req.Serial, err), err, 0)
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	Log.Add("adb restart foreground app", fmt.Sprintf("device=%s pkg=%s comp=%s", req.Serial, pkg, component), nil, 0)
+	writeJSON(w, map[string]interface{}{
+		"ok":          true,
+		"packageName": pkg,
+		"component":   component,
+	})
+}

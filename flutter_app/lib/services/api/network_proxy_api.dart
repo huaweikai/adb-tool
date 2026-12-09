@@ -379,6 +379,23 @@ mixin NetworkProxyApi on ApiBase {
     return data['proxy']?.toString() ?? '';
   }
 
+  Future<String> restartAdbForegroundApp(
+    String serial, {
+    String? packageName,
+  }) async {
+    final response = await dio.post(
+      '/api/proxy/adb/restart-foreground',
+      data: {
+        'serial': serial,
+        if (packageName != null && packageName.isNotEmpty)
+          'packageName': packageName,
+      },
+    );
+    throwIfNotOk(response);
+    final data = responseMap(response);
+    return data['packageName']?.toString() ?? '';
+  }
+
   Future<String> getProxyCaCert() async {
     final response = await dio.get(
       '/api/proxy/ca.crt',

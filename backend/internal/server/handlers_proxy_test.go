@@ -487,3 +487,65 @@ func TestProxyHandlerThrottle(t *testing.T) {
 		t.Fatalf("expected 405 on DELETE throttle, got %d", wDel.Code)
 	}
 }
+
+func TestForegroundAppParsingAndRestartHandlerValidation(t *testing.T) {
+	// Android 14/15 topResumedActivity format
+	android14 := `
+  Display #0 (activities from top to bottom):
+    topResumedActivity=ActivityRecord{9a3f1 u0 com.shop.demo/.ui.MainActivity t42}
+`
+	if got := parseForegroundPackage(android14); got != "com.shop.demo" {
+		t.Fatalf("expected com.shop.demo from Android 14 dumpsys, got %q", got)
+	}
+
+	// Android 9/10 mResumedActivity format
+	android10 := `
+    mResumedActivity: ActivityRecord{3d2b1 u0 org.test.app/org.test.app.HomeActivity t12}
+`
+	if got := parseForegroundPackage(android10); got != "org.test.app" {
+		t.Fatalf("expected org.test.app from Android 10 dumpsys, got %q", got)
+	}
+
+	// Fallback mCurrentFocus window format
+	windowOut := `
+  mCurrentFocus=Window{4f2a1 u0 com.bank.client/com.bank.client.LoginActivity}
+`
+	if got := parseForegroundPackage(windowOut); got != "com.bank.client" {
+		t.Fatalf("expected com.bank.client from window dumpsys, got %q", got)
+	}
+
+	// Resolved launcher component parsing
+	resolveOut := "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\ncom.shop.demo/.ui.SplashActivity\n"
+	if got := parseResolvedLauncherComponent(resolveOut); got != "com.shop.demo/.ui.SplashActivity" {
+		t.Fatalf("expected resolved component, got %q", got)
+	}
+
+	// Package validation and launcher/systemUI guard
+	if !isValidAndroidPackageName("com.example.app_1") || isValidAndroidPackageName("com.example; rm -rf /") {
+		t.Fatalf("unexpected package name validation behavior")
+	}
+	if !isSystemLauncherOrUI("com.miui.home") || !isSystemLauncherOrUI("com.android.systemui") || isSystemLauncherOrUI("com.shop.demo") {
+		t.Fatalf("unexpected launcher/systemUI guard behavior")
+	}
+
+	// Handler validation
+	s := newTestProxyServer(t)
+
+	wMethod := httptest.NewRecorder()
+	s.handleProxyAdbRestartForeground(wMethod, httptest.NewRequest(http.MethodGet, "/api/proxy/adb/restart-foreground", nil))
+	if wMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 on GET restart-foreground, got %d", wMethod.Code)
+	}
+
+	wEmpty := httptest.NewRecorder()
+	s.handleProxyAdbRestartForeground(wEmpty, httptest.NewRequest(http.MethodPost, "/api/proxy/adb/restart-foreground", strings.NewReader(`{}`)))
+	if wEmpty.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on missing serial, got %d", wEmpty.Code)
+	}
+
+	wIOS := httptest.NewRecorder()
+	s.handleProxyAdbRestartForeground(wIOS, httptest.NewRequest(http.MethodPost, "/api/proxy/adb/restart-foreground", strings.NewReader(`{"serial":"ios:0001"}`)))
+	if wIOS.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on iOS serial, got %d", wIOS.Code)
+	}
+}

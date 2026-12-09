@@ -32,6 +32,8 @@ class _FakeProxyApiClient extends ApiClient {
   final Map<String, String> proxyBySerial;
   final List<_SetProxyCall> setCalls = [];
   final List<String> clearCalls = [];
+  final List<String> restartCalls = [];
+  String restartPackageResult = 'com.shop.demo';
   ProxyServerStatus status;
 
   _FakeProxyApiClient({
@@ -86,6 +88,15 @@ class _FakeProxyApiClient extends ApiClient {
   @override
   Future<String> getAdbProxyStatus(String serial) async {
     return proxyBySerial[serial] ?? '';
+  }
+
+  @override
+  Future<String> restartAdbForegroundApp(
+    String serial, {
+    String? packageName,
+  }) async {
+    restartCalls.add(serial);
+    return packageName ?? restartPackageResult;
   }
 
   @override
@@ -317,6 +328,14 @@ void main() {
       expect(api.setCalls.first.useReverse, isTrue);
       expect(find.text('2/2 active'), findsOneWidget);
       expect(latestProxies['USB_PIXEL'], '127.0.0.1:8899');
+
+      // Tap one-click Restart Foreground App icon for Pixel 8
+      await tester.tap(
+        find.byKey(const ValueKey('device_proxy_restart_app_USB_PIXEL')),
+      );
+      await tester.pumpAndSettle();
+      expect(api.restartCalls, ['USB_PIXEL']);
+      expect(find.text('Restarted com.shop.demo on Pixel 8'), findsOneWidget);
 
       // Bulk Clear All -> clears both devices
       await tester.tap(find.text('Clear All'));
