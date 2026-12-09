@@ -962,6 +962,7 @@ func (a *proxyAddon) flowToSession(f *mitmproxy.Flow, isMocked bool, matchedRule
 
 	respHeaders := make(map[string]string)
 	var respBody string
+	var respBodyEncoding string
 	var respSize int
 	var statusCode int
 	var statusText string
@@ -974,18 +975,15 @@ func (a *proxyAddon) flowToSession(f *mitmproxy.Flow, isMocked bool, matchedRule
 		statusText = http.StatusText(statusCode)
 		respSize = len(f.Response.Body)
 
-		// Decode body for UI text display
-		decoded, err := f.Response.DecodedBody()
-		if err == nil && len(decoded) > 0 {
-			respBody = string(decoded)
-		} else {
-			respBody = string(f.Response.Body)
+		// Decode body (gzip/br/deflate/zstd) before encoding for UI display
+		rawRespBytes := f.Response.Body
+		if decoded, err := f.Response.DecodedBody(); err == nil && len(decoded) > 0 {
+			rawRespBytes = decoded
 		}
-
-		// Cap body string to 256KB to keep Flutter WebSocket bandwidth reasonable
-		if len(respBody) > 256*1024 {
-			respBody = respBody[:256*1024] + "\n...(truncated)"
-		}
+		respBody, respBodyEncoding = EncodeResponseBodyForSession(
+			rawRespBytes,
+			f.Response.Header.Get("Content-Type"),
+		)
 	}
 
 	reqBodyBytes, _ := f.Request.DecodedBody()
@@ -1027,9 +1025,10 @@ func (a *proxyAddon) flowToSession(f *mitmproxy.Flow, isMocked bool, matchedRule
 		ReqHeaders:  reqHeaders,
 		ReqBody:     reqBody,
 		ReqSize:     int64(len(f.Request.Body)),
-		RespHeaders: respHeaders,
-		RespBody:    respBody,
-		RespSize:    int64(respSize),
+		RespHeaders:      respHeaders,
+		RespBody:         respBody,
+		RespBodyEncoding: respBodyEncoding,
+		RespSize:         int64(respSize),
 		IsMocked:    isMocked,
 		MatchedRule: matchedRule,
 		ClientIP:    clientIP,

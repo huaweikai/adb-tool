@@ -6,7 +6,89 @@ import 'package:flutter/services.dart';
 import '../design/design_tokens.dart';
 import '../i18n.dart';
 
-enum BodyViewMode { tree, pretty, form, raw }
+enum BodyViewMode { tree, pretty, form, image, raw }
+
+class _DetectedImageInfo {
+  final String label;
+  final String mime;
+  final String ext;
+
+  const _DetectedImageInfo({
+    required this.label,
+    required this.mime,
+    required this.ext,
+  });
+}
+
+_DetectedImageInfo _detectImageInfo(Uint8List bytes, String? contentType) {
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47) {
+    return const _DetectedImageInfo(label: 'PNG', mime: 'image/png', ext: 'png');
+  }
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xFF &&
+      bytes[1] == 0xD8 &&
+      bytes[2] == 0xFF) {
+    return const _DetectedImageInfo(
+      label: 'JPEG',
+      mime: 'image/jpeg',
+      ext: 'jpg',
+    );
+  }
+  if (bytes.length >= 6 &&
+      bytes[0] == 0x47 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46) {
+    return const _DetectedImageInfo(label: 'GIF', mime: 'image/gif', ext: 'gif');
+  }
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return const _DetectedImageInfo(
+      label: 'WEBP',
+      mime: 'image/webp',
+      ext: 'webp',
+    );
+  }
+  if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
+    return const _DetectedImageInfo(label: 'BMP', mime: 'image/bmp', ext: 'bmp');
+  }
+  final ct = (contentType ?? '').toLowerCase();
+  if (ct.contains('jpeg') || ct.contains('jpg')) {
+    return const _DetectedImageInfo(
+      label: 'JPEG',
+      mime: 'image/jpeg',
+      ext: 'jpg',
+    );
+  }
+  if (ct.contains('webp')) {
+    return const _DetectedImageInfo(
+      label: 'WEBP',
+      mime: 'image/webp',
+      ext: 'webp',
+    );
+  }
+  if (ct.contains('gif')) {
+    return const _DetectedImageInfo(label: 'GIF', mime: 'image/gif', ext: 'gif');
+  }
+  if (ct.contains('png')) {
+    return const _DetectedImageInfo(label: 'PNG', mime: 'image/png', ext: 'png');
+  }
+  return const _DetectedImageInfo(
+    label: 'IMAGE',
+    mime: 'application/octet-stream',
+    ext: 'bin',
+  );
+}
 
 class JsonTreeNode {
   final String path;
@@ -422,8 +504,12 @@ List<MapEntry<String, String>>? tryParseFormBody(
 class JsonBodyViewer extends StatefulWidget {
   final String rawBody;
   final String? contentType;
+  final String bodyEncoding;
   final String? title;
   final String? sessionKey;
+
+  /// Optional callback invoked when the user clicks "Save Image" on a decoded image response.
+  final void Function(Uint8List bytes, String ext)? onSaveImage;
 
   /// Optional callback invoked when the user clicks "Mock / Patch this field"
   /// on a node in the JSON tree (e.g. from the Response inspector).
@@ -448,8 +534,10 @@ class JsonBodyViewer extends StatefulWidget {
     super.key,
     required this.rawBody,
     this.contentType,
+    this.bodyEncoding = '',
     this.title,
     this.sessionKey,
+    this.onSaveImage,
     this.onMockField,
     this.onEditNode,
     this.onDeleteNode,
@@ -468,6 +556,8 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
   ParsedJsonTree? _parsedTree;
   String? _prettyJsonText;
   List<MapEntry<String, String>>? _formEntries;
+  Uint8List? _imageBytes;
+  _DetectedImageInfo? _imageInfo;
   int _bodyByteLength = 0;
 
   BodyViewMode _preferredJsonMode = BodyViewMode.tree;
@@ -502,7 +592,8 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
     }
     if (sessionChanged ||
         oldWidget.rawBody != widget.rawBody ||
-        oldWidget.contentType != widget.contentType) {
+        oldWidget.contentType != widget.contentType ||
+        oldWidget.bodyEncoding != widget.bodyEncoding) {
       _analyzeBody(
         resetCollapse: sessionChanged || !widget.preserveCollapseOnBodyChange,
       );
@@ -539,12 +630,33 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
     _parsedTree = null;
     _prettyJsonText = null;
     _formEntries = null;
+    _imageBytes = null;
+    _imageInfo = null;
     _cachedFlatResult = null;
     _flatCacheDirty = true;
 
     final raw = widget.rawBody;
-    _bodyByteLength = raw.isEmpty ? 0 : utf8.encode(raw).length;
     final trimmed = raw.trim();
+
+    if (widget.bodyEncoding == 'base64' && trimmed.isNotEmpty) {
+      try {
+        final decoded = base64.decode(trimmed);
+        if (decoded.isNotEmpty) {
+          _imageBytes = decoded;
+          _imageInfo = _detectImageInfo(decoded, widget.contentType);
+          _bodyByteLength = decoded.length;
+          _activeMode = BodyViewMode.image;
+          if (resetCollapse) {
+            _collapsedPaths = {};
+            _manualSearchCollapsed.clear();
+            _manualSearchExpanded.clear();
+          }
+          return;
+        }
+      } catch (_) {}
+    }
+
+    _bodyByteLength = raw.isEmpty ? 0 : utf8.encode(raw).length;
     if (trimmed.isNotEmpty && raw.length <= _maxAutoParseBytes) {
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
         try {
@@ -595,6 +707,7 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
 
   bool get _hasJson => _parsedTree != null;
   bool get _hasForm => _formEntries != null;
+  bool get _hasImage => _imageBytes != null;
 
   void _setMode(BodyViewMode mode) {
     setState(() {
@@ -790,13 +903,20 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
       matchCount = _countTextMatches(widget.rawBody, _searchQuery);
     }
 
-    final formatLabel = _hasJson ? 'JSON' : (_hasForm ? 'FORM' : 'TEXT');
-    final formatColor =
-        _hasJson ? semantic.info : (_hasForm ? semantic.warning : theme.hintColor);
+    final formatLabel = _hasImage
+        ? (_imageInfo?.label ?? 'IMAGE')
+        : (_hasJson ? 'JSON' : (_hasForm ? 'FORM' : 'TEXT'));
+    final formatColor = _hasImage
+        ? semantic.success
+        : (_hasJson
+            ? semantic.info
+            : (_hasForm ? semantic.warning : theme.hintColor));
 
-    final copyPayload = (_activeMode == BodyViewMode.raw || _prettyJsonText == null)
-        ? widget.rawBody
-        : _prettyJsonText!;
+    final copyPayload = (_activeMode == BodyViewMode.image && _hasImage)
+        ? 'data:${_imageInfo?.mime ?? 'image/png'};base64,${widget.rawBody.trim()}'
+        : ((_activeMode == BodyViewMode.raw || _prettyJsonText == null)
+            ? widget.rawBody
+            : _prettyJsonText!);
 
     final toolbar = Wrap(
       spacing: AppSpacing.sm,
@@ -858,6 +978,32 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
                   ],
                 ),
               )
+            else if (_hasImage && !widget.treeOnly)
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: semantic.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(color: semantic.borderSubtle),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildModeChip(
+                      mode: BodyViewMode.image,
+                      label: tr('networkProxy.viewImage'),
+                      icon: Icons.image_outlined,
+                      theme: theme,
+                    ),
+                    _buildModeChip(
+                      mode: BodyViewMode.raw,
+                      label: tr('networkProxy.viewBase64'),
+                      icon: Icons.code,
+                      theme: theme,
+                    ),
+                  ],
+                ),
+              )
             else if (_hasForm && !widget.treeOnly)
               Container(
                 padding: const EdgeInsets.all(2),
@@ -910,11 +1056,12 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
               ),
             ],
 
-            // Inline search field
-            SizedBox(
-              width: 175,
-              height: 28,
-              child: TextField(
+            // Inline search field (hidden when viewing binary image preview)
+            if (_activeMode != BodyViewMode.image)
+              SizedBox(
+                width: 175,
+                height: 28,
+                child: TextField(
                 key: const ValueKey('json_body_search'),
                 controller: _searchCtrl,
                 style: const TextStyle(fontSize: AppFontSize.md),
@@ -959,7 +1106,8 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
               ),
             ),
 
-            if (_searchQuery.trim().isNotEmpty) ...[
+            if (_activeMode != BodyViewMode.image &&
+                _searchQuery.trim().isNotEmpty) ...[
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
@@ -998,6 +1146,21 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
                 ),
             ],
 
+        if (_hasImage && widget.onSaveImage != null)
+          Tooltip(
+            message: tr('networkProxy.saveImage'),
+            child: IconButton(
+              key: const ValueKey('json_body_save_image'),
+              icon: const Icon(Icons.save_alt, size: 15),
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              onPressed: () => widget.onSaveImage!(
+                _imageBytes!,
+                _imageInfo?.ext ?? 'png',
+              ),
+            ),
+          ),
         Tooltip(
           message: tr('networkProxy.copy'),
           child: IconButton(
@@ -1061,6 +1224,8 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
     required FlattenedJsonResult? flatResult,
   }) {
     switch (_activeMode) {
+      case BodyViewMode.image:
+        return _buildImageView(context, theme: theme, semantic: semantic);
       case BodyViewMode.tree:
         if (flatResult == null) {
           return _buildPlainScrollableText(
@@ -1202,6 +1367,103 @@ class _JsonBodyViewerState extends State<JsonBodyViewer> {
           highlightJson: false,
         );
     }
+  }
+
+  Widget _buildImageView(
+    BuildContext context, {
+    required ThemeData theme,
+    required AppSemanticColors semantic,
+  }) {
+    final bytes = _imageBytes;
+    if (bytes == null) {
+      return _buildPlainScrollableText(
+        context,
+        widget.rawBody,
+        highlightJson: false,
+      );
+    }
+    return Container(
+      key: const ValueKey('json_body_image_preview'),
+      color: semantic.surfaceSubtle,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: InteractiveViewer(
+              minScale: 0.25,
+              maxScale: 6.0,
+              boundaryMargin: const EdgeInsets.all(64),
+              child: Center(
+                child: Container(
+                  margin: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    // White backing canvas ensures transparent-background QR codes
+                    // remain scannable even in dark mode.
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    border: Border.all(color: semantic.borderSubtle),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.08),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Image.memory(
+                    bytes,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    errorBuilder: (ctx, err, _) => Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.broken_image_outlined,
+                            size: 32,
+                            color: semantic.danger,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            tr('networkProxy.imageLoadFailed'),
+                            style: TextStyle(
+                              fontSize: AppFontSize.body,
+                              color: theme.hintColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 10,
+            bottom: 8,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: theme.cardColor.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(AppRadius.xs),
+                  border: Border.all(color: semantic.borderSubtle),
+                ),
+                child: Text(
+                  tr('networkProxy.imageZoomHint'),
+                  style: TextStyle(
+                    fontSize: AppFontSize.sm,
+                    color: theme.hintColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildPlainScrollableText(

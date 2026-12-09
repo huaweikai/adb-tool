@@ -22,9 +22,10 @@ type ProxySession struct {
 	ReqHeaders  map[string]string `json:"reqHeaders"`
 	ReqBody     string            `json:"reqBody"`
 	ReqSize     int64             `json:"reqSize"`
-	RespHeaders map[string]string `json:"respHeaders"`
-	RespBody    string            `json:"respBody"`
-	RespSize    int64             `json:"respSize"`
+	RespHeaders      map[string]string `json:"respHeaders"`
+	RespBody         string            `json:"respBody"`
+	RespBodyEncoding string            `json:"respBodyEncoding,omitempty"`
+	RespSize         int64             `json:"respSize"`
 	IsMocked    bool              `json:"isMocked"`
 	MatchedRule string            `json:"matchedRule,omitempty"`
 	ClientIP    string            `json:"clientIP"`

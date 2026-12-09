@@ -164,10 +164,10 @@ func (s *Server) Replay(ctx context.Context, req ReplayRequest) (*ProxySession, 
 		respHeaders[k] = strings.Join(vals, ", ")
 	}
 
-	respBodyStr := string(respBytes)
-	if len(respBodyStr) > maxSessionBodyBytes {
-		respBodyStr = respBodyStr[:maxSessionBodyBytes] + "\n...(truncated)"
-	}
+	respBodyStr, respBodyEncoding := EncodeResponseBodyForSession(
+		respBytes,
+		resp.Header.Get("Content-Type"),
+	)
 
 	statusText := http.StatusText(resp.StatusCode)
 	if statusText == "" {
@@ -175,24 +175,25 @@ func (s *Server) Replay(ctx context.Context, req ReplayRequest) (*ProxySession, 
 	}
 
 	sess := &ProxySession{
-		ID:          uuid.NewString(),
-		Timestamp:   startTime.UnixMilli(),
-		Method:      method,
-		URL:         parsedURL.String(),
-		Host:        parsedURL.Host,
-		Path:        path,
-		Scheme:      scheme,
-		StatusCode:  resp.StatusCode,
-		StatusText:  statusText,
-		DurationMs:  durationMs,
-		ReqHeaders:  cleanedReqHeaders,
-		ReqBody:     reqBodyDisplay,
-		ReqSize:     int64(len(req.Body)),
-		RespHeaders: respHeaders,
-		RespBody:    respBodyStr,
-		RespSize:    int64(len(respBytes)),
-		IsMocked:    false,
-		ClientIP:    "Replay",
+		ID:               uuid.NewString(),
+		Timestamp:        startTime.UnixMilli(),
+		Method:           method,
+		URL:              parsedURL.String(),
+		Host:             parsedURL.Host,
+		Path:             path,
+		Scheme:           scheme,
+		StatusCode:       resp.StatusCode,
+		StatusText:       statusText,
+		DurationMs:       durationMs,
+		ReqHeaders:       cleanedReqHeaders,
+		ReqBody:          reqBodyDisplay,
+		ReqSize:          int64(len(req.Body)),
+		RespHeaders:      respHeaders,
+		RespBody:         respBodyStr,
+		RespBodyEncoding: respBodyEncoding,
+		RespSize:         int64(len(respBytes)),
+		IsMocked:         false,
+		ClientIP:         "Replay",
 	}
 	s.sessionBuf.Add(sess)
 	return sess, nil

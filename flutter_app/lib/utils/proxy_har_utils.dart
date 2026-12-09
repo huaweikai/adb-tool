@@ -83,13 +83,21 @@ String buildBugSummaryMarkdown(
     buf.writeln('```');
   }
 
-  final respBody = _prettyAndTruncate(session.responseBody, maxBodyLength);
-  if (respBody.isNotEmpty) {
+  if (session.isBase64Response) {
     buf.writeln('');
     buf.writeln('#### Response Body');
-    buf.writeln('```json');
-    buf.writeln(respBody);
-    buf.writeln('```');
+    buf.writeln(
+      '*(binary/image response, `${session.responseSize} B`, base64 omitted)*',
+    );
+  } else {
+    final respBody = _prettyAndTruncate(session.responseBody, maxBodyLength);
+    if (respBody.isNotEmpty) {
+      buf.writeln('');
+      buf.writeln('#### Response Body');
+      buf.writeln('```json');
+      buf.writeln(respBody);
+      buf.writeln('```');
+    }
   }
 
   if (session.method.toUpperCase() != 'CONNECT') {
@@ -165,6 +173,7 @@ String exportSessionsToHarJson(
         'size': s.responseSize,
         'mimeType': respMime.isNotEmpty ? respMime : 'application/octet-stream',
         'text': s.responseBody,
+        if (s.isBase64Response) 'encoding': 'base64',
       },
       'redirectURL': _findHeader(s.responseHeaders, 'location'),
       'headersSize': -1,
@@ -269,15 +278,26 @@ List<ProxySession> importSessionsFromHarJson(String rawJson) {
     }
 
     String respBody = '';
+    String respBodyEncoding = '';
     int respSize = (resp['bodySize'] as num?)?.toInt() ?? 0;
     if (resp['content'] is Map) {
       final content = resp['content'] as Map;
       respBody = content['text']?.toString() ?? '';
+      final mime = (content['mimeType']?.toString() ?? '').toLowerCase();
+      final isBinaryImage =
+          mime.startsWith('image/') && !mime.contains('svg');
       if (respBody.isNotEmpty &&
           content['encoding']?.toString().toLowerCase() == 'base64') {
-        try {
-          respBody = utf8.decode(base64.decode(respBody), allowMalformed: false);
-        } catch (_) {}
+        if (isBinaryImage) {
+          respBodyEncoding = 'base64';
+        } else {
+          try {
+            respBody =
+                utf8.decode(base64.decode(respBody), allowMalformed: false);
+          } catch (_) {
+            respBodyEncoding = 'base64';
+          }
+        }
       }
       final contentSize = (content['size'] as num?)?.toInt() ?? 0;
       if (contentSize > 0) respSize = contentSize;
@@ -313,6 +333,7 @@ List<ProxySession> importSessionsFromHarJson(String rawJson) {
         reqSize: reqSize,
         respHeaders: respHeaders,
         respBody: respBody,
+        respBodyEncoding: respBodyEncoding,
         respSize: respSize,
         isMocked: meta['isMocked'] == true,
         matchedRule: meta['matchedRule']?.toString(),

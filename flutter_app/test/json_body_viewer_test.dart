@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:adb_tool/db/database.dart';
 import 'package:adb_tool/i18n.dart';
@@ -522,6 +523,53 @@ void main() {
       }
 
       await tester.binding.setSurfaceSize(null);
+    });
+
+    testWidgets('renders base64 PNG image preview and switches to Base64 view',
+        (tester) async {
+      // Minimal 1x1 transparent PNG encoded as base64
+      const pngBase64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+
+      Uint8List? savedBytes;
+      String? savedExt;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 600,
+              height: 400,
+              child: JsonBodyViewer(
+                sessionKey: 'qr_png',
+                rawBody: pngBase64,
+                bodyEncoding: 'base64',
+                contentType: 'image/png',
+                onSaveImage: (bytes, ext) {
+                  savedBytes = bytes;
+                  savedExt = ext;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('json_body_image_preview')), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.textContaining('PNG'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('json_body_save_image')));
+      await tester.pumpAndSettle();
+      expect(savedBytes, isNotNull);
+      expect(savedExt, 'png');
+
+      // Switch to Base64 raw view
+      await tester.tap(find.byKey(const ValueKey('body_mode_raw')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('json_body_image_preview')), findsNothing);
+      expect(find.textContaining('iVBORw0KGgo'), findsOneWidget);
     });
   });
 }

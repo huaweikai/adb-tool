@@ -14,6 +14,7 @@ class ProxySession {
   final int reqSize;
   final Map<String, String> respHeaders;
   final String respBody;
+  final String respBodyEncoding;
   final int respSize;
   final bool isMocked;
   final String? matchedRule;
@@ -35,6 +36,7 @@ class ProxySession {
     required this.reqSize,
     required this.respHeaders,
     required this.respBody,
+    this.respBodyEncoding = '',
     required this.respSize,
     required this.isMocked,
     this.matchedRule,
@@ -72,6 +74,7 @@ class ProxySession {
       reqSize: (json['reqSize'] as num?)?.toInt() ?? 0,
       respHeaders: respHeaders,
       respBody: json['respBody'] as String? ?? '',
+      respBodyEncoding: json['respBodyEncoding'] as String? ?? '',
       respSize: (json['respSize'] as num?)?.toInt() ?? 0,
       isMocked: json['isMocked'] as bool? ?? false,
       matchedRule: json['matchedRule'] as String?,
@@ -89,6 +92,8 @@ class ProxySession {
   int get requestSize => reqSize;
   Map<String, String> get responseHeaders => respHeaders;
   String get responseBody => respBody;
+  String get responseBodyEncoding => respBodyEncoding;
+  bool get isBase64Response => respBodyEncoding == 'base64';
   int get responseSize => respSize;
   int get startTime => timestamp;
   String get clientIp => clientIP;

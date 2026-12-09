@@ -3295,6 +3295,38 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     );
   }
 
+  Future<void> _saveResponseImage(Uint8List bytes, String ext) async {
+    try {
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .split('.')
+          .first;
+      final location = await getSaveLocation(
+        suggestedName: 'capture-$stamp.$ext',
+        acceptedTypeGroups: [
+          XTypeGroup(label: 'Image', extensions: [ext]),
+        ],
+      );
+      if (location == null) return;
+      await File(location.path).writeAsBytes(bytes);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('networkProxy.imageSaved'))),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppSemanticColors.of(context).danger,
+          ),
+        );
+      }
+    }
+  }
+
   Widget _buildResponseTab(ProxySession session) {
     final contentType =
         _findHeaderIgnoreCase(session.responseHeaders, 'content-type');
@@ -3311,8 +3343,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     final bodyViewer = JsonBodyViewer(
       sessionKey: session.id,
       rawBody: session.responseBody,
+      bodyEncoding: session.responseBodyEncoding,
       contentType: contentType,
       title: tr('networkProxy.body'),
+      onSaveImage: _saveResponseImage,
       onMockField: (node) => _quickMockField(session, node),
     );
     return LayoutBuilder(

@@ -157,5 +157,40 @@ void main() {
       expect(imported.length, 1);
       expect(imported.first.respBody, '{"hello":"har"}');
     });
+
+    test('preserves base64 image responses across HAR export/import', () {
+      const pngBase64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+      const imgSession = ProxySession(
+        id: 'qr_1',
+        timestamp: 1700000000000,
+        method: 'GET',
+        url: 'https://www.dynadot.com/qr_code.html?cht=qr',
+        host: 'www.dynadot.com',
+        path: '/qr_code.html',
+        scheme: 'https',
+        statusCode: 200,
+        statusText: 'OK',
+        durationMs: 30,
+        reqHeaders: {},
+        reqBody: '',
+        reqSize: 0,
+        respHeaders: {'Content-Type': 'image/png'},
+        respBody: pngBase64,
+        respBodyEncoding: 'base64',
+        respSize: 67,
+        isMocked: false,
+        clientIP: '127.0.0.1:50000',
+      );
+
+      final har = exportSessionsToHarJson([imgSession]);
+      final imported = importSessionsFromHarJson(har);
+      expect(imported.length, 1);
+      expect(imported.first.respBodyEncoding, 'base64');
+      expect(imported.first.respBody, pngBase64);
+
+      final bugMd = buildBugSummaryMarkdown(imgSession);
+      expect(bugMd, contains('base64 omitted'));
+    });
   });
 }
