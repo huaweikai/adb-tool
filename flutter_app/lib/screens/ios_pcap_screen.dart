@@ -23,15 +23,17 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
   IosPcapStatus? _status;
   bool _busy = false;
   bool _wasActive = true;
+  bool _deactivated = false;
   Timer? _pollTimer;
 
   bool _isScreenActive({bool listen = false}) {
+    if (!mounted || _deactivated) return false;
     try {
       final scope = listen
           ? context.watch<DeviceScreenActiveScope>()
           : context.read<DeviceScreenActiveScope>();
       return scope.active;
-    } catch (_) {
+    } on ProviderNotFoundException {
       return true;
     }
   }
@@ -60,7 +62,24 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
   }
 
   @override
+  void deactivate() {
+    _deactivated = true;
+    _stopTimer();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _deactivated = false;
+    if (_status?.isCapturing == true) {
+      _startTimer();
+    }
+  }
+
+  @override
   void dispose() {
+    _deactivated = true;
     _stopTimer();
     _processController.dispose();
     super.dispose();
@@ -68,8 +87,9 @@ class _IosPcapScreenState extends State<IosPcapScreen> {
 
   void _startTimer() {
     _pollTimer?.cancel();
+    if (_deactivated) return;
     _pollTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || !_isScreenActive()) return;
+      if (!mounted || _deactivated || !_isScreenActive()) return;
       final serial = _serial;
       if (serial != null) {
         _fetchStatus(serial, background: true);

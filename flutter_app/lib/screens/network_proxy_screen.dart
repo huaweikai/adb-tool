@@ -86,42 +86,30 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   Timer? _wsFlushTimer;
   bool _wsDirty = false;
   bool _wasActive = true;
+  bool _deactivated = false;
 
   int _inspectorTab = 0; // 0: Response, 1: Request, 2: Overview
 
   bool _isScreenActive({bool listen = false}) {
+    if (!mounted || _deactivated) return false;
     try {
       final scope = listen
           ? context.watch<DeviceScreenActiveScope>()
           : context.read<DeviceScreenActiveScope>();
       return scope.active;
-    } catch (_) {
+    } on ProviderNotFoundException {
       return true;
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _knownAndroidSerials = collectOnlineAndroidProxyTargets(
-      context.read<DeviceProvider>(),
-    ).map((t) => t.stableSerial).toSet();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _refreshStatus();
-      _loadRules();
-      _loadPassthroughHosts();
-      _loadSessions();
-      _checkAllDeviceProxies();
-      _loadSystemProxyStatus();
-      _loadActiveCaInfo();
-      _loadCustomThrottlePresets();
-    });
-
+  void _startPollTimer() {
+    _pollTimer?.cancel();
+    if (_deactivated) return;
     // Poll status and sessions every 3 seconds as fallback — skip completely
     // while hidden inside HomeScreen's IndexedStack to avoid background HTTP
     // traffic and full-screen rebuilds.
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (!mounted || !_isScreenActive()) return;
+      if (!mounted || _deactivated || !_isScreenActive()) return;
       _refreshStatus(silent: true);
       if (_status?.running ?? false) {
         if (_wsChannel == null) {
@@ -136,6 +124,27 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _knownAndroidSerials = collectOnlineAndroidProxyTargets(
+      context.read<DeviceProvider>(),
+    ).map((t) => t.stableSerial).toSet();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _deactivated) return;
+      _refreshStatus();
+      _loadRules();
+      _loadPassthroughHosts();
+      _loadSessions();
+      _checkAllDeviceProxies();
+      _loadSystemProxyStatus();
+      _loadActiveCaInfo();
+      _loadCustomThrottlePresets();
+    });
+
+    _startPollTimer();
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final active = _isScreenActive(listen: true);
@@ -143,11 +152,11 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       if (_wsDirty) {
         _wsDirty = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() {});
+          if (mounted && !_deactivated) setState(() {});
         });
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _isScreenActive()) {
+        if (mounted && !_deactivated && _isScreenActive()) {
           _refreshStatus(silent: true);
           _checkAllDeviceProxies();
           _loadSystemProxyStatus();
@@ -158,12 +167,29 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   @override
+  void deactivate() {
+    _deactivated = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _deactivated = false;
+    _startPollTimer();
+  }
+
+  @override
   void dispose() {
+    _deactivated = true;
     _flashDropTimer?.cancel();
     _wsFlushTimer?.cancel();
     _wsSub?.cancel();
     _wsChannel?.sink.close();
     _pollTimer?.cancel();
+    _pollTimer = null;
     _portCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
@@ -3145,6 +3171,71 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     );
   }
 
+  ButtonStyle _compactHeaderOutlinedStyle(
+    BuildContext context, {
+    Color? accentColor,
+    bool active = false,
+  }) {
+    final semantic = AppSemanticColors.of(context);
+    final theme = Theme.of(context);
+    return OutlinedButton.styleFrom(
+      fixedSize: const Size.fromHeight(32),
+      minimumSize: const Size(0, 32),
+      maximumSize: const Size(double.infinity, 32),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      textStyle: const TextStyle(
+        fontSize: AppFontSize.body,
+        fontWeight: FontWeight.w500,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+      backgroundColor: active && accentColor != null
+          ? accentColor.withValues(alpha: 0.11)
+          : theme.colorScheme.surface,
+      foregroundColor: active && accentColor != null
+          ? accentColor
+          : theme.colorScheme.onSurface,
+      side: BorderSide(
+        color: active && accentColor != null
+            ? accentColor.withValues(alpha: 0.65)
+            : semantic.borderSubtle,
+      ),
+    );
+  }
+
+  Widget _buildHeaderDivider(AppSemanticColors semantic) {
+    return Container(
+      width: 1,
+      height: 18,
+      margin: const EdgeInsets.symmetric(horizontal: 2),
+      color: semantic.borderSubtle,
+    );
+  }
+
+  Widget _buildCompactIconBox(
+    BuildContext context, {
+    required Widget child,
+  }) {
+    final semantic = AppSemanticColors.of(context);
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        side: BorderSide(color: semantic.borderSubtle),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 32,
+        height: 32,
+        child: child,
+      ),
+    );
+  }
+
   Widget _buildDeviceProxyButton(
     BuildContext context, {
     required List<AndroidProxyTarget> androidTargets,
@@ -3206,15 +3297,14 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       child: OutlinedButton.icon(
         key: const ValueKey('network_proxy_device_proxy_btn'),
         onPressed: _openDeviceProxyDialog,
-        style: hasAnyActive
-            ? OutlinedButton.styleFrom(
-                side: BorderSide(color: accentColor.withValues(alpha: 0.7)),
-                foregroundColor: accentColor,
-              )
-            : null,
+        style: _compactHeaderOutlinedStyle(
+          context,
+          accentColor: accentColor,
+          active: hasAnyActive,
+        ),
         icon: Icon(
           hasAnyActive ? Icons.link : Icons.phonelink_setup,
-          size: 16,
+          size: 15,
         ),
         label: labelWidget,
       ),
@@ -3280,57 +3370,120 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     final semantic = AppSemanticColors.of(context);
     return Column(
       children: [
-        // Header Bar
-        PageHeaderBar(
-          children: [
-            // Live running status pill
-            StatusPill(
-              label: running
-                  ? tr('networkProxy.statusRunning')
-                  : tr('networkProxy.statusStopped'),
-              color: running
-                  ? semantic.success
-                  : theme.colorScheme.onSurfaceVariant,
-              showDot: true,
+        // Header Tier 1: Capture Engine + Proxy Sources (left) & Session Utilities (right)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: 8,
+          ),
+          decoration: BoxDecoration(
+            color: semantic.surfaceElevated,
+            border: Border(
+              bottom: BorderSide(color: semantic.borderSubtle),
             ),
-            // Start / Stop Proxy Button
-              ElevatedButton.icon(
-                onPressed: _loading ? null : _toggleProxy,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: running ? semantic.danger : semantic.success,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
+          ),
+          child: LayoutBuilder(
+            builder: (context, headerConstraints) {
+              final engineAndSources = <Widget>[
+                // Start / Stop Proxy Button
+                ElevatedButton.icon(
+                  onPressed: _loading ? null : _toggleProxy,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor:
+                        running ? semantic.danger : semantic.success,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    fixedSize: const Size.fromHeight(32),
+                    minimumSize: const Size(0, 32),
+                    maximumSize: const Size(double.infinity, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.standard,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    textStyle: const TextStyle(
+                      fontSize: AppFontSize.body,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
                   ),
-                ),
-                  icon: Icon(running ? Icons.stop : Icons.play_arrow, size: 18),
+                  icon: Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
                   label: Text(
                     running
                         ? tr('networkProxy.stop')
                         : tr('networkProxy.start'),
                   ),
                 ),
-                // Port input
-                SizedBox(
-                  width: 90,
-                  height: 36,
-                  child: TextField(
-                    controller: _portCtrl,
-                    enabled: !running,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(fontSize: 13),
-                    decoration: InputDecoration(
-                      labelText: tr('networkProxy.port'),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      border: const OutlineInputBorder(),
+                // Live running status pill
+                StatusPill(
+                  label: running
+                      ? tr('networkProxy.statusRunning')
+                      : tr('networkProxy.statusStopped'),
+                  color: running
+                      ? semantic.success
+                      : theme.colorScheme.onSurfaceVariant,
+                  showDot: true,
+                ),
+                // Compact inline Port input (exact 32px Container + collapsed TextField -> guaranteed vertical alignment)
+                Container(
+                  height: 32,
+                  width: 112,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  decoration: BoxDecoration(
+                    color: running
+                        ? semantic.surfaceSubtle.withValues(alpha: 0.65)
+                        : semantic.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    border: Border.all(
+                      color: running
+                          ? semantic.borderSubtle.withValues(alpha: 0.6)
+                          : semantic.borderSubtle,
                     ),
                   ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Text(
+                        tr('networkProxy.port'),
+                        style: TextStyle(
+                          fontSize: AppFontSize.md,
+                          color: theme.hintColor,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: TextField(
+                          controller: _portCtrl,
+                          enabled: !running,
+                          keyboardType: TextInputType.number,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback,
+                            fontWeight: FontWeight.w600,
+                            height: 1.2,
+                            color: running
+                                ? theme.hintColor
+                                : theme.colorScheme.onSurface,
+                          ),
+                          decoration: const InputDecoration(
+                            hintText: '8899',
+                            isCollapsed: true,
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                // LAN IPs badge
+                // LAN IPs clickable badge (exact 32px height)
                 if (ips.isNotEmpty)
                   Builder(
                     builder: (context) {
@@ -3338,74 +3491,93 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                           (_selectedIp != null && ips.contains(_selectedIp))
                               ? _selectedIp!
                               : ips.first;
-                      return PopupMenuButton<String>(
-                        tooltip: tr('networkProxy.lanIps'),
-                        onSelected: (ip) {
-                          setState(() => _selectedIp = ip);
-                          Clipboard.setData(ClipboardData(text: '$ip:$port'));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                '$ip:$port ${tr('networkProxy.copied')}',
+                      return Material(
+                        color: semantic.surfaceSubtle,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                          side: BorderSide(color: semantic.borderSubtle),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: PopupMenuButton<String>(
+                          tooltip: tr('networkProxy.lanIps'),
+                          onSelected: (ip) {
+                            setState(() => _selectedIp = ip);
+                            Clipboard.setData(
+                              ClipboardData(text: '$ip:$port'),
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  '$ip:$port ${tr('networkProxy.copied')}',
+                                ),
+                              ),
+                            );
+                          },
+                          itemBuilder: (ctx) => ips
+                              .map(
+                                (ip) => PopupMenuItem(
+                                  value: ip,
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        ip == activeIp
+                                            ? Icons.check_circle
+                                            : Icons.wifi,
+                                        size: 16,
+                                        color: ip == activeIp
+                                            ? Colors.teal
+                                            : null,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text('$ip:$port'),
+                                    ],
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          child: SizedBox(
+                            height: 32,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.wifi,
+                                    size: 14,
+                                    color:
+                                        running ? Colors.teal : theme.hintColor,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '$activeIp:$port',
+                                    style: TextStyle(
+                                      fontSize: AppFontSize.body,
+                                      fontFamily: AppFontFamily.mono,
+                                      fontFamilyFallback:
+                                          AppFontFamily.monoFallback,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (ips.length > 1) ...[
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.arrow_drop_down,
+                                      size: 16,
+                                      color: theme.hintColor,
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
-                          );
-                        },
-                        itemBuilder: (ctx) => ips
-                            .map(
-                              (ip) => PopupMenuItem(
-                                value: ip,
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      ip == activeIp
-                                          ? Icons.check_circle
-                                          : Icons.wifi,
-                                      size: 16,
-                                      color: ip == activeIp
-                                          ? Colors.teal
-                                          : null,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text('$ip:$port'),
-                                  ],
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.wifi,
-                                size: 16,
-                                color: running ? Colors.teal : Colors.grey,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '$activeIp:$port',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              if (ips.length > 1)
-                                const Icon(Icons.arrow_drop_down, size: 16),
-                            ],
                           ),
                         ),
                       );
                     },
                   ),
+                _buildHeaderDivider(semantic),
                 // Device Proxy selector (supports multiple Android devices)
                 _buildDeviceProxyButton(
                   context,
@@ -3431,25 +3603,22 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         child: OutlinedButton.icon(
                           key: const ValueKey('network_proxy_system_proxy_btn'),
                           onPressed: _sysProxyBusy ? null : _toggleSystemProxy,
-                          style: sysOn
-                              ? OutlinedButton.styleFrom(
-                                  side: BorderSide(
-                                    color:
-                                        semantic.success.withValues(alpha: 0.7),
-                                  ),
-                                  foregroundColor: semantic.success,
-                                )
-                              : null,
+                          style: _compactHeaderOutlinedStyle(
+                            context,
+                            accentColor: semantic.success,
+                            active: sysOn,
+                          ),
                           icon: _sysProxyBusy
                               ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
                                 )
                               : Icon(
                                   sysOn ? Icons.public : Icons.computer,
-                                  size: 16,
+                                  size: 15,
                                 ),
                           label: Text(
                             sysOn
@@ -3460,84 +3629,262 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       );
                     },
                   ),
-                // Mock Rules button
-                OutlinedButton.icon(
-                  onPressed: _openRulesManager,
-                  icon: const Icon(Icons.auto_fix_high, size: 16),
-                  label: Text(
-                    '${tr('networkProxy.mockRules')} (${_rules.where((r) => r.enabled).length})',
-                  ),
-                ),
-                // Global Weak Network Throttle split control (main button + quick preset/flash menu)
-                Builder(
-                  builder: (_) {
-                    final throttleOn = _throttle.enabled;
-                    final summary = _throttle.formatCompactSummary(
-                      offlineLabel: tr('networkProxy.throttleOfflineShort'),
-                      blackholeLabel: tr('networkProxy.throttleBlackholeShort'),
-                    );
-                    final flashActive = _flashDropRemainingSec > 0;
-                    final accentColor =
-                        flashActive ? semantic.danger : semantic.warning;
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const ValueKey('network_proxy_throttle_btn'),
-                          onPressed: _throttleBusy
-                              ? null
-                              : () => _openThrottleDialog(
-                                    androidTargets,
-                                    clientSourceOptions,
-                                    wifiIpLabels,
-                                  ),
-                          style: throttleOn
-                              ? OutlinedButton.styleFrom(
-                                  backgroundColor:
-                                      accentColor.withValues(alpha: 0.12),
-                                  side: BorderSide(
-                                    color: accentColor.withValues(alpha: 0.8),
-                                  ),
-                                  foregroundColor: accentColor,
-                                )
-                              : null,
-                          icon: Icon(
-                            flashActive
-                                ? Icons.wifi_off
-                                : (throttleOn
-                                    ? Icons.network_check
-                                    : Icons.speed),
-                            size: 16,
-                          ),
-                          label: Text(
-                            flashActive
-                                ? '${tr('networkProxy.throttleOfflineShort')} ${_flashDropRemainingSec}s'
-                                : (throttleOn
-                                    ? tr('networkProxy.throttleBtnActive', {
-                                        'summary': summary.isNotEmpty
-                                            ? summary
-                                            : 'ON',
-                                      })
-                                    : tr('networkProxy.throttleBtn')),
+              ];
+
+              final utilityActions = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildCompactIconBox(
+                    context,
+                    child: PopupMenuButton<String>(
+                      tooltip: tr('networkProxy.harMenu'),
+                      padding: EdgeInsets.zero,
+                      onSelected: (action) {
+                        if (action == 'export_filtered') {
+                          _exportHar(filteredSessions);
+                        } else if (action == 'export_all') {
+                          _exportHar(_sessions);
+                        } else if (action == 'import') {
+                          _importHar();
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'export_filtered',
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.file_download_outlined,
+                                size: 16,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                tr('networkProxy.harExportFiltered', {
+                                  'count': '${filteredSessions.length}',
+                                }),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 2),
-                        PopupMenuButton<String>(
+                        PopupMenuItem(
+                          value: 'export_all',
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.download_for_offline_outlined,
+                                size: 16,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                tr('networkProxy.harExportAll', {
+                                  'count': '${_sessions.length}',
+                                }),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuDivider(height: 8),
+                        PopupMenuItem(
+                          value: 'import',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.file_upload_outlined, size: 16),
+                              const SizedBox(width: 8),
+                              Text(tr('networkProxy.harImport')),
+                            ],
+                          ),
+                        ),
+                      ],
+                      child: SizedBox(
+                        width: 32,
+                        height: 32,
+                        child: Icon(
+                          Icons.import_export,
+                          size: 17,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _buildCompactIconBox(
+                    context,
+                    child: Tooltip(
+                      message: tr('networkProxy.clearSessions'),
+                      child: InkWell(
+                        onTap: _clearSessions,
+                        child: SizedBox(
+                          width: 32,
+                          height: 32,
+                          child: Icon(
+                            Icons.delete_sweep_outlined,
+                            size: 17,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+
+              if (headerConstraints.maxWidth >= 680) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: engineAndSources,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    utilityActions,
+                  ],
+                );
+              }
+              return Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [...engineAndSources, utilityActions],
+              );
+            },
+          ),
+        ),
+
+        // Header Tier 2: Interception & Debug Tools Strip (Mock / Weak Network / Passthrough / CA)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: 6,
+          ),
+          decoration: BoxDecoration(
+            color: semantic.surfaceSubtle,
+            border: Border(
+              bottom: BorderSide(color: semantic.borderSubtle),
+            ),
+          ),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // Mock Rules button
+              Builder(
+                builder: (_) {
+                  final activeRules = _rules.where((r) => r.enabled).length;
+                  return OutlinedButton.icon(
+                    onPressed: _openRulesManager,
+                    style: _compactHeaderOutlinedStyle(
+                      context,
+                      accentColor: Colors.purple,
+                      active: activeRules > 0,
+                    ),
+                    icon: const Icon(Icons.auto_fix_high, size: 15),
+                    label: Text(
+                      '${tr('networkProxy.mockRules')} ($activeRules)',
+                    ),
+                  );
+                },
+              ),
+              // Unified Weak Network Split Button (single cohesive bordered capsule)
+              Builder(
+                builder: (_) {
+                  final throttleOn = _throttle.enabled;
+                  final summary = _throttle.formatCompactSummary(
+                    offlineLabel: tr('networkProxy.throttleOfflineShort'),
+                    blackholeLabel: tr('networkProxy.throttleBlackholeShort'),
+                  );
+                  final flashActive = _flashDropRemainingSec > 0;
+                  final accentColor =
+                      flashActive ? semantic.danger : semantic.warning;
+                  final borderColor = throttleOn
+                      ? accentColor.withValues(alpha: 0.65)
+                      : semantic.borderSubtle;
+                  final fgColor = throttleOn
+                      ? accentColor
+                      : theme.colorScheme.onSurface;
+                  return Material(
+                    color: throttleOn
+                        ? accentColor.withValues(alpha: 0.11)
+                        : theme.colorScheme.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      side: BorderSide(color: borderColor),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: SizedBox(
+                      height: 32,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          InkWell(
+                            key: const ValueKey('network_proxy_throttle_btn'),
+                            onTap: _throttleBusy
+                                ? null
+                                : () => _openThrottleDialog(
+                                      androidTargets,
+                                      clientSourceOptions,
+                                      wifiIpLabels,
+                                    ),
+                            child: SizedBox(
+                              height: 32,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      flashActive
+                                          ? Icons.wifi_off
+                                          : (throttleOn
+                                              ? Icons.network_check
+                                              : Icons.speed),
+                                      size: 15,
+                                      color: fgColor,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      flashActive
+                                          ? '${tr('networkProxy.throttleOfflineShort')} ${_flashDropRemainingSec}s'
+                                          : (throttleOn
+                                              ? tr(
+                                                  'networkProxy.throttleBtnActive',
+                                                  {
+                                                    'summary':
+                                                        summary.isNotEmpty
+                                                            ? summary
+                                                            : 'ON',
+                                                  },
+                                                )
+                                              : tr('networkProxy.throttleBtn')),
+                                      style: TextStyle(
+                                        fontSize: AppFontSize.body,
+                                        fontWeight: throttleOn
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                        color: fgColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Container(width: 1, height: 18, color: borderColor),
+                          PopupMenuButton<String>(
                           key: const ValueKey(
                             'network_proxy_throttle_quick_menu',
                           ),
                           enabled: !_throttleBusy,
                           tooltip: tr('networkProxy.throttleQuickMenuTooltip'),
-                          icon: Icon(
-                            Icons.arrow_drop_down,
-                            size: 20,
-                            color: throttleOn ? accentColor : null,
-                          ),
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            minHeight: 32,
-                          ),
                           onSelected: (value) {
                             if (value.startsWith('custom_')) {
                               final id = value.substring(7);
@@ -3745,113 +4092,60 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                               ),
                             ),
                           ],
+                          child: SizedBox(
+                            width: 26,
+                            height: 32,
+                            child: Icon(
+                              Icons.arrow_drop_down,
+                              size: 18,
+                              color: fgColor,
+                            ),
+                          ),
                         ),
                       ],
-                    );
-                  },
-                ),
-                // SSL Passthrough button
-                OutlinedButton.icon(
-                  onPressed: _openPassthroughDialog,
-                  style: _passthroughHosts.isNotEmpty
-                      ? OutlinedButton.styleFrom(
-                          side: BorderSide(
-                            color: Colors.orange.withValues(alpha: 0.7),
-                          ),
-                          foregroundColor: Colors.orange.shade700,
-                        )
-                      : null,
-                  icon: const Icon(Icons.alt_route, size: 16),
-                  label: Text(
-                    _passthroughHosts.isNotEmpty
-                        ? '${tr('networkProxy.passthroughBtn')} (${_passthroughHosts.length})'
-                        : tr('networkProxy.passthroughBtn'),
-                  ),
-                ),
-                // CA Certificate guide & manager button (shows active CA badge)
-                OutlinedButton.icon(
-                  onPressed: _openCaDialog,
-                  style: (_activeCaInfo?.isCustom ?? false)
-                      ? OutlinedButton.styleFrom(
-                          side: BorderSide(color: Colors.teal.withValues(alpha: 0.7)),
-                          foregroundColor: Colors.teal,
-                        )
-                      : null,
-                  icon: Icon(
-                    (_activeCaInfo?.isCustom ?? false)
-                        ? Icons.verified_user
-                        : Icons.security,
-                    size: 16,
-                  ),
-                  label: Text(
-                    (_activeCaInfo != null && _activeCaInfo!.isCustom)
-                        ? '${tr('networkProxy.caGuide')}: ${_activeCaInfo!.name}'
-                        : tr('networkProxy.caGuide'),
-                  ),
-                ),
-                // HAR export / import menu (compact icon button to keep narrow header clean)
-                PopupMenuButton<String>(
-                  tooltip: tr('networkProxy.harMenu'),
-                  icon: const Icon(Icons.import_export),
-                  onSelected: (action) {
-                    if (action == 'export_filtered') {
-                      _exportHar(filteredSessions);
-                    } else if (action == 'export_all') {
-                      _exportHar(_sessions);
-                    } else if (action == 'import') {
-                      _importHar();
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'export_filtered',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.file_download_outlined, size: 16),
-                          const SizedBox(width: 8),
-                          Text(
-                            tr('networkProxy.harExportFiltered', {
-                              'count': '${filteredSessions.length}',
-                            }),
-                          ),
-                        ],
-                      ),
                     ),
-                    PopupMenuItem(
-                      value: 'export_all',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.download_for_offline_outlined, size: 16),
-                          const SizedBox(width: 8),
-                          Text(
-                            tr('networkProxy.harExportAll', {
-                              'count': '${_sessions.length}',
-                            }),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const PopupMenuDivider(height: 8),
-                    PopupMenuItem(
-                      value: 'import',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.file_upload_outlined, size: 16),
-                          const SizedBox(width: 8),
-                          Text(tr('networkProxy.harImport')),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
+                );
+                },
+              ),
+              // SSL Passthrough button
+              OutlinedButton.icon(
+                onPressed: _openPassthroughDialog,
+                style: _compactHeaderOutlinedStyle(
+                  context,
+                  accentColor: Colors.orange.shade700,
+                  active: _passthroughHosts.isNotEmpty,
                 ),
-                // Clear sessions button
-                IconButton(
-                  tooltip: tr('networkProxy.clearSessions'),
-                  icon: const Icon(Icons.delete_sweep),
-                  onPressed: _clearSessions,
+                icon: const Icon(Icons.alt_route, size: 15),
+                label: Text(
+                  _passthroughHosts.isNotEmpty
+                      ? '${tr('networkProxy.passthroughBtn')} (${_passthroughHosts.length})'
+                      : tr('networkProxy.passthroughBtn'),
                 ),
-              ],
-            ),
+              ),
+              // CA Certificate guide & manager button (shows active CA badge)
+              OutlinedButton.icon(
+                onPressed: _openCaDialog,
+                style: _compactHeaderOutlinedStyle(
+                  context,
+                  accentColor: Colors.teal,
+                  active: _activeCaInfo?.isCustom ?? false,
+                ),
+                icon: Icon(
+                  (_activeCaInfo?.isCustom ?? false)
+                      ? Icons.verified_user
+                      : Icons.security,
+                  size: 15,
+                ),
+                label: Text(
+                  (_activeCaInfo != null && _activeCaInfo!.isCustom)
+                      ? '${tr('networkProxy.caGuide')}: ${_activeCaInfo!.name}'
+                      : tr('networkProxy.caGuide'),
+                ),
+              ),
+            ],
+          ),
+        ),
 
           // Search / Filter Row (responsive wrap when window is narrow)
           Container(
@@ -3916,17 +4210,17 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       )
                       .toList(),
                   child: Container(
-                    height: 36,
+                    height: 32,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
                       color: _methodFilter.isNotEmpty
                           ? methodColor.withValues(alpha: 0.12)
                           : theme.cardColor,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
                       border: Border.all(
                         color: _methodFilter.isNotEmpty
                             ? methodColor.withValues(alpha: 0.55)
-                            : theme.dividerColor.withValues(alpha: 0.6),
+                            : semantic.borderSubtle,
                       ),
                     ),
                     child: Row(
@@ -4025,18 +4319,18 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     ),
                   ],
                   child: Container(
-                    height: 36,
+                    height: 32,
                     constraints: const BoxConstraints(maxWidth: 180),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
                       color: clientActive
                           ? clientAccent.withValues(alpha: 0.12)
                           : theme.cardColor,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
                       border: Border.all(
                         color: clientActive
                             ? clientAccent.withValues(alpha: 0.55)
-                            : theme.dividerColor.withValues(alpha: 0.6),
+                            : semantic.borderSubtle,
                       ),
                     ),
                     child: Row(
@@ -4097,34 +4391,69 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     ],
                     const SizedBox(width: 8),
                     Expanded(
-                      child: SizedBox(
-                        height: 36,
-                        child: TextField(
-                          controller: _searchCtrl,
-                          onChanged: (val) =>
-                              setState(() => _searchFilter = val.trim()),
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.search, size: 18),
-                            hintText: tr('networkProxy.filterHint'),
-                            contentPadding: EdgeInsets.zero,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: semantic.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                          border: Border.all(color: semantic.borderSubtle),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.search,
+                              size: 16,
+                              color: theme.hintColor,
                             ),
-                            suffixIcon: _searchFilter.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear, size: 16),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 28,
-                                      minHeight: 28,
-                                    ),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      setState(() => _searchFilter = '');
-                                    },
-                                  )
-                                : null,
-                          ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: TextField(
+                                controller: _searchCtrl,
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  fontSize: AppFontSize.body,
+                                  height: 1.2,
+                                ),
+                                onChanged: (val) =>
+                                    setState(() => _searchFilter = val.trim()),
+                                decoration: InputDecoration(
+                                  hintText: tr('networkProxy.filterHint'),
+                                  hintStyle: TextStyle(
+                                    fontSize: AppFontSize.body,
+                                    color: theme.hintColor,
+                                    height: 1.2,
+                                  ),
+                                  isCollapsed: true,
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  disabledBorder: InputBorder.none,
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                            ),
+                            if (_searchFilter.isNotEmpty) ...[
+                              const SizedBox(width: 4),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(4),
+                                onTap: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _searchFilter = '');
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    Icons.clear,
+                                    size: 14,
+                                    color: theme.hintColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
@@ -4147,67 +4476,73 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     ),
                   ],
                 );
+                const chipLabelStyle = TextStyle(fontSize: 11.5);
                 final filterChips = <Widget>[
                   if (!showClientInline) clientSelector,
                   FilterChip(
                     key: const ValueKey('proxy_search_body_chip'),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: chipLabelStyle,
                     label: Text(tr('networkProxy.searchBody')),
                     selected: _searchBody,
                     onSelected: (val) => setState(() => _searchBody = val),
                     avatar: Icon(
                       Icons.find_in_page_outlined,
-                      size: 15,
+                      size: 14,
                       color: theme.colorScheme.primary,
                     ),
                   ),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: chipLabelStyle,
                     label: Text(tr('networkProxy.onlyErrors')),
                     selected: _onlyErrors,
                     onSelected: (val) => setState(() => _onlyErrors = val),
                     avatar: Icon(
                       Icons.error_outline,
-                      size: 15,
+                      size: 14,
                       color: semantic.danger,
                     ),
                   ),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: chipLabelStyle,
                     label: Text(tr('networkProxy.hideStatic')),
                     selected: _hideStaticAssets,
                     onSelected: (val) =>
                         setState(() => _hideStaticAssets = val),
                     avatar: const Icon(
                       Icons.image_not_supported_outlined,
-                      size: 15,
+                      size: 14,
                       color: Colors.blueGrey,
                     ),
                   ),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: chipLabelStyle,
                     label: Text(tr('networkProxy.hideTunnels')),
                     selected: _hideTunnels,
                     onSelected: (val) => setState(() => _hideTunnels = val),
                     avatar: const Icon(
                       Icons.visibility_off_outlined,
-                      size: 15,
+                      size: 14,
                       color: Colors.teal,
                     ),
                   ),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: chipLabelStyle,
                     label: Text(tr('networkProxy.mockedBadge')),
                     selected: _onlyMocked,
                     onSelected: (val) => setState(() => _onlyMocked = val),
                     avatar: const Icon(
                       Icons.auto_fix_high,
-                      size: 15,
+                      size: 14,
                       color: Colors.purple,
                     ),
                   ),
@@ -4216,7 +4551,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       'networkProxy.sessionsCount',
                       {'count': '${filteredSessions.length}'},
                     ),
-                    style: TextStyle(fontSize: 12, color: theme.hintColor),
+                    style: TextStyle(fontSize: 11.5, color: theme.hintColor),
                   ),
                 ];
 

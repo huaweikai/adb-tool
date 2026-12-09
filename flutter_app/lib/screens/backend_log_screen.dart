@@ -64,6 +64,7 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
   // Debounce for the filter text field — the previous per-keystroke
   // setState re-filtered (and rebuilt the whole log list) on every tap.
   Timer? _filterDebounce;
+  bool _deactivated = false;
 
   @override
   void initState() {
@@ -73,8 +74,28 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
   }
 
   @override
-  void dispose() {
+  void deactivate() {
+    _deactivated = true;
     _pollTimer?.cancel();
+    _pollTimer = null;
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _deactivated = false;
+    if (_consecutiveErrors < _maxConsecutiveErrors) {
+      _pollTimer ??=
+          Timer.periodic(const Duration(seconds: 2), (_) => _fetch());
+    }
+  }
+
+  @override
+  void dispose() {
+    _deactivated = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
     _filterDebounce?.cancel();
     _scrollCtrl.dispose();
     _filterCtrl.dispose();
@@ -82,17 +103,21 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
   }
 
   Future<void> _fetch() async {
-    if (!mounted) return;
+    if (!mounted || _deactivated) return;
     // Skip the HTTP round-trip while this tab isn't the active one in
     // the IndexedStack — the screen stays mounted, so without this
     // guard the 2s poll keeps hitting the backend from the background.
-    if (!context.read<DeviceScreenActiveScope>().active) return;
+    try {
+      if (!context.read<DeviceScreenActiveScope>().active) return;
+    } on ProviderNotFoundException {
+      // Standalone screen (e.g. tests) without DeviceScreenActiveScope.
+    }
     try {
       final api = context.read<ApiClient>();
       final identity = await api.getServerIdentity();
       final list = await api.getBackendLogs();
       final logs = list.map((e) => BackendLogEntry.fromJson(e)).toList();
-      if (!mounted) return;
+      if (!mounted || _deactivated) return;
       final wasAtBottom = _scrollCtrl.hasClients &&
           _scrollCtrl.position.pixels >=
               _scrollCtrl.position.maxScrollExtent - 30;
@@ -111,8 +136,10 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
       // Success: reset the failure streak and, if the timer had been
       // stopped (e.g. user hit Refresh after a recovery), restart it.
       _consecutiveErrors = 0;
-      _pollTimer ??=
-          Timer.periodic(const Duration(seconds: 2), (_) => _fetch());
+      if (!_deactivated) {
+        _pollTimer ??=
+            Timer.periodic(const Duration(seconds: 2), (_) => _fetch());
+      }
       if (_autoScroll && wasAtBottom) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scrollCtrl.hasClients) {
@@ -121,7 +148,7 @@ class _BackendLogScreenState extends State<BackendLogScreen> {
         });
       }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || _deactivated) return;
       _consecutiveErrors++;
       if (_consecutiveErrors >= _maxConsecutiveErrors) {
         _pollTimer?.cancel();

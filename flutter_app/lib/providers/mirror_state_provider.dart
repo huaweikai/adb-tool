@@ -101,6 +101,15 @@ class MirrorStateProvider extends ChangeNotifier {
   /// local start time on first successful response. Only notifies on
   /// running→stopped transitions (not on elapsed changes).
   Future<void> refresh(String serial) async {
+    if (!_deviceProvider.isDeviceConnected(serial)) {
+      final prev = _statusMap.remove(serial);
+      _startedAt.remove(serial);
+      if (prev != null && prev.running) {
+        _stopTickerIfIdle();
+        notifyListeners();
+      }
+      return;
+    }
     try {
       final next = await _api.scrcpyStatus(serial: serial);
       final prev = _statusMap[serial];

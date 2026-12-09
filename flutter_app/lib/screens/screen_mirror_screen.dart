@@ -48,19 +48,30 @@ class _ScreenMirrorScreenState extends State<ScreenMirrorScreen> {
 
   /// 2s poll timer — catches "user closed the scrcpy SDL window".
   Timer? _pollTimer;
+  bool _deactivated = false;
+
+  bool _isScreenActive() {
+    if (!mounted || _deactivated) return false;
+    try {
+      return context.read<DeviceScreenActiveScope>().active;
+    } on ProviderNotFoundException {
+      return true;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || _deactivated) return;
       final mirror = context.read<MirrorStateProvider>();
+      final devices = context.read<DeviceProvider>();
       final stable = _selectedSerial;
-      if (stable != null) {
+      if (stable != null && devices.isDeviceConnected(stable)) {
         mirror.refresh(stable);
       }
       _startPoll();
-      context.read<ScrcpySettingsProvider>().setActiveSerial(_selectedSerial);
+      context.read<ScrcpySettingsProvider>().setActiveSerial(stable);
     });
   }
 
@@ -72,7 +83,7 @@ class _ScreenMirrorScreenState extends State<ScreenMirrorScreen> {
       _lastSeenSerial = s;
       final settings = context.read<ScrcpySettingsProvider>();
       settings.setActiveSerial(s);
-      if (s != null) {
+      if (s != null && context.read<DeviceProvider>().isDeviceConnected(s)) {
         context.read<MirrorStateProvider>().refresh(s);
       }
     }
@@ -81,18 +92,36 @@ class _ScreenMirrorScreenState extends State<ScreenMirrorScreen> {
   String? _lastSeenSerial;
 
   @override
-  void dispose() {
+  void deactivate() {
+    _deactivated = true;
     _pollTimer?.cancel();
+    _pollTimer = null;
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _deactivated = false;
+    _startPoll();
+  }
+
+  @override
+  void dispose() {
+    _deactivated = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
     super.dispose();
   }
 
   void _startPoll() {
     _pollTimer?.cancel();
+    if (_deactivated) return;
     _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (!mounted) return;
-      if (!context.read<DeviceScreenActiveScope>().active) return;
+      if (!_isScreenActive()) return;
       final stable = _selectedSerial;
       if (stable == null) return;
+      if (!context.read<DeviceProvider>().isDeviceConnected(stable)) return;
       context.read<MirrorStateProvider>().refresh(stable);
       context.read<ScrcpyRecordStateProvider>().refresh(serial: stable);
     });

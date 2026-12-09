@@ -59,6 +59,15 @@ class ScrcpyRecordStateProvider extends ChangeNotifier {
   /// Poll the backend for the given device. Pass [serial]="" to query
   /// the first running entry.
   Future<void> refresh({String? serial}) async {
+    if (serial != null &&
+        serial.isNotEmpty &&
+        !_deviceProvider.isDeviceConnected(serial)) {
+      final prev = _statusMap.remove(serial);
+      if (prev != null && prev.running) {
+        notifyListeners();
+      }
+      return;
+    }
     try {
       final next = await _api.scrcpyRecordingStatus(serial: serial);
       final key = serial ?? next.serial;

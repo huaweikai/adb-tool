@@ -28,6 +28,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
   /// it to the current adb address on demand.
   String? get _selectedSerial => context.read<DeviceSerialScope>().serial;
   bool _isActive({bool listen = false}) {
+    if (!mounted || _deactivated) return false;
     try {
       return Provider.of<DeviceScreenActiveScope>(context, listen: listen)
           .active;
@@ -40,6 +41,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
   Timer? _timer;
   bool _loading = false;
   bool _disposed = false;
+  bool _deactivated = false;
   bool _wasActive = false;
   bool _autoRefresh = true;
   String? _error;
@@ -55,7 +57,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_isActive()) return;
+      if (!mounted || _deactivated || !_isActive()) return;
       _loadStatus();
       _startTimer();
     });
@@ -69,7 +71,7 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
       _startTimer();
       if (!_wasActive) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _isActive() && !_loading) {
+          if (mounted && !_deactivated && _isActive() && !_loading) {
             _loadStatus(silent: _status != null);
           }
         });
@@ -81,15 +83,33 @@ class _DeviceStatusScreenState extends State<DeviceStatusScreen> {
   }
 
   @override
+  void deactivate() {
+    _deactivated = true;
+    _stopTimer();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _deactivated = false;
+    if (_wasActive) {
+      _startTimer();
+    }
+  }
+
+  @override
   void dispose() {
     _disposed = true;
+    _deactivated = true;
     _stopTimer();
     super.dispose();
   }
 
   void _startTimer() {
-    if (_timer != null || _disposed) return;
+    if (_timer != null || _disposed || _deactivated) return;
     _timer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!mounted || _deactivated) return;
       if (_autoRefresh && !_loading && _isActive()) {
         _loadStatus(silent: true);
       }
