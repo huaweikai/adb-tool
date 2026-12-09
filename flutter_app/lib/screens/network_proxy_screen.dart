@@ -24,6 +24,7 @@ import '../widgets/json_body_viewer.dart';
 import '../widgets/mock_rule_edit_dialog.dart';
 import '../widgets/page_header_bar.dart';
 import '../widgets/proxy_throttle_dialog.dart';
+import '../widgets/qr_code_view.dart';
 import '../widgets/request_replay_dialog.dart';
 
 class NetworkProxyScreen extends StatefulWidget {
@@ -39,6 +40,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _loading = false;
   bool _replaying = false;
   bool _restartTipDismissed = false;
+  bool _tunnelDiagDismissed = false;
+  final Set<String> _dismissedPinningHosts = {};
   ProxyStatus? _status;
   final TextEditingController _portCtrl = TextEditingController(text: '8899');
   final TextEditingController _searchCtrl = TextEditingController();
@@ -1204,6 +1207,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       setState(() {
         _hasImportedSessions = false;
         _clientFilter = '';
+        _tunnelDiagDismissed = false;
+        _dismissedPinningHosts.clear();
         _sessions.clear();
         _selectedSession = null;
       });
@@ -1850,6 +1855,213 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                       );
                     }),
                     const SizedBox(height: 8),
+                    // Mobile QR Code Card — scan directly on iOS / Wi-Fi Android
+                    Builder(
+                      builder: (_) {
+                        final isRunning = _status?.running ?? false;
+                        final activePort = _status?.port ?? 8899;
+                        final lanIps = _status?.ips ?? const <String>[];
+                        final qrIp = (_selectedIp != null &&
+                                lanIps.contains(_selectedIp))
+                            ? _selectedIp!
+                            : (lanIps.isNotEmpty ? lanIps.first : '127.0.0.1');
+                        final qrUrl = 'http://$qrIp:$activePort/';
+                        return Container(
+                          key: const ValueKey('ca_dialog_qr_card'),
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.teal.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: Colors.teal.withValues(alpha: 0.3),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              QrCodeView(
+                                key: const ValueKey('ca_dialog_qr_code'),
+                                data: qrUrl,
+                                size: 124,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.qr_code_2,
+                                          size: 17,
+                                          color: Colors.teal,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            tr('networkProxy.caQrTitle'),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      isRunning
+                                          ? tr('networkProxy.caQrHintRunning')
+                                          : tr('networkProxy.caQrHintStopped'),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        height: 1.35,
+                                        color: isRunning
+                                            ? Theme.of(ctx).hintColor
+                                            : Colors.orange.shade800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Theme.of(ctx)
+                                                .colorScheme
+                                                .surfaceContainerHighest
+                                                .withValues(alpha: 0.6),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: SelectableText(
+                                            qrUrl,
+                                            style: TextStyle(
+                                              fontFamily: AppFontFamily.mono,
+                                              fontFamilyFallback:
+                                                  AppFontFamily.monoFallback,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        OutlinedButton.icon(
+                                          onPressed: () {
+                                            Clipboard.setData(
+                                              ClipboardData(text: qrUrl),
+                                            );
+                                            if (mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    tr(
+                                                      'networkProxy.caQrUrlCopied',
+                                                      {'url': qrUrl},
+                                                    ),
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                          style: OutlinedButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                            ),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.copy,
+                                            size: 14,
+                                          ),
+                                          label: Text(
+                                            tr('networkProxy.caQrCopyUrl'),
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                        if (!isRunning)
+                                          ElevatedButton.icon(
+                                            onPressed: busy
+                                                ? null
+                                                : () async {
+                                                    setDialogState(
+                                                      () => busy = true,
+                                                    );
+                                                    await _toggleProxy();
+                                                    if (ctx.mounted) {
+                                                      setDialogState(
+                                                        () => busy = false,
+                                                      );
+                                                    }
+                                                  },
+                                            style: ElevatedButton.styleFrom(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.play_arrow,
+                                              size: 15,
+                                            ),
+                                            label: Text(
+                                              tr('networkProxy.caQrStartNow'),
+                                              style:
+                                                  const TextStyle(fontSize: 12),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    if (lanIps.length > 1) ...[
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: lanIps
+                                            .map(
+                                              (ip) => ChoiceChip(
+                                                label: Text(
+                                                  ip,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontFamily:
+                                                        AppFontFamily.mono,
+                                                    fontFamilyFallback:
+                                                        AppFontFamily
+                                                            .monoFallback,
+                                                  ),
+                                                ),
+                                                selected: ip == qrIp,
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                onSelected: (_) {
+                                                  setState(
+                                                    () => _selectedIp = ip,
+                                                  );
+                                                  setDialogState(() {});
+                                                },
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                     ExpansionTile(
                       tilePadding: EdgeInsets.zero,
                       title: Text(
@@ -4390,6 +4602,123 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 ],
               ),
             ),
+
+          // Automatic HTTPS Tunnel / CA / SSL Pinning Diagnostic Banner
+          Builder(
+            builder: (_) {
+              final diag = analyzeTunnelOnlySessions(
+                _sessions,
+                passthroughHosts: _passthroughHosts,
+                dismissedPinningHosts: _dismissedPinningHosts,
+              );
+              if (!diag.shouldWarn) return const SizedBox.shrink();
+              if (diag.kind == TunnelDiagnosticKind.caUntrusted &&
+                  _tunnelDiagDismissed) {
+                return const SizedBox.shrink();
+              }
+              final isCaIssue = diag.kind == TunnelDiagnosticKind.caUntrusted;
+              final bannerAccent = isCaIssue ? semantic.info : semantic.warning;
+              final message = isCaIssue
+                  ? tr('networkProxy.tunnelDiagCaBanner', {
+                      'count': '${diag.tunnelCount}',
+                    })
+                  : tr('networkProxy.tunnelDiagPinningBanner', {
+                      'host': diag.topHost,
+                      'count': '${diag.topHostCount}',
+                    });
+              return Container(
+                key: const ValueKey('network_proxy_tunnel_diag_banner'),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: bannerAccent.withValues(alpha: 0.09),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: bannerAccent.withValues(alpha: 0.3),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(
+                      isCaIssue ? Icons.verified_user_outlined : Icons.alt_route,
+                      size: 18,
+                      color: bannerAccent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: TextStyle(
+                          fontSize: AppFontSize.subtitle,
+                          fontWeight: FontWeight.w500,
+                          height: 1.35,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (diag.topHost.isNotEmpty)
+                      TextButton.icon(
+                        key: const ValueKey(
+                          'network_proxy_tunnel_diag_passthrough_btn',
+                        ),
+                        onPressed: () => _toggleHostPassthrough(diag.topHost),
+                        style: TextButton.styleFrom(
+                          foregroundColor: semantic.warning,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        icon: const Icon(Icons.alt_route, size: 15),
+                        label: Text(
+                          tr('networkProxy.tunnelDiagAddPassthrough', {
+                            'host': diag.topHost,
+                          }),
+                        ),
+                      ),
+                    TextButton.icon(
+                      key: const ValueKey('network_proxy_tunnel_diag_ca_btn'),
+                      onPressed: _openCaDialog,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.teal,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.qr_code_2, size: 15),
+                      label: Text(tr('networkProxy.tunnelDiagInstallCa')),
+                    ),
+                    IconButton(
+                      tooltip: tr('networkProxy.dismissTip'),
+                      icon: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: theme.hintColor,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 26,
+                        minHeight: 26,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          if (isCaIssue) {
+                            _tunnelDiagDismissed = true;
+                          } else if (diag.topHost.isNotEmpty) {
+                            _dismissedPinningHosts.add(diag.topHost);
+                          }
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
 
           // Main Body: Responsive Split View (side-by-side on wide, stacked on narrow)
           Expanded(
