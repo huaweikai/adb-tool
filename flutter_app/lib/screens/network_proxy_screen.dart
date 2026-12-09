@@ -35,6 +35,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   bool _loading = false;
   bool _replaying = false;
+  bool _restartTipDismissed = false;
   ProxyStatus? _status;
   final TextEditingController _portCtrl = TextEditingController(text: '8899');
   final TextEditingController _searchCtrl = TextEditingController();
@@ -2611,6 +2612,62 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             ),
           ),
 
+          // Restart-App Tip Banner (shown when capture or any device proxy is active)
+          if (!_restartTipDismissed &&
+              (running ||
+                  _deviceProxies.values.any((p) => isAdbProxyActive(p))))
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: semantic.warning.withValues(alpha: 0.08),
+                border: Border(
+                  bottom: BorderSide(
+                    color: semantic.warning.withValues(alpha: 0.25),
+                  ),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.restart_alt,
+                    size: 18,
+                    color: semantic.warning,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tr('networkProxy.restartAppTip'),
+                      style: TextStyle(
+                        fontSize: AppFontSize.subtitle,
+                        fontWeight: FontWeight.w500,
+                        height: 1.35,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: tr('networkProxy.dismissTip'),
+                    icon: Icon(
+                      Icons.close,
+                      size: 16,
+                      color: theme.hintColor,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 26,
+                      minHeight: 26,
+                    ),
+                    onPressed: () =>
+                        setState(() => _restartTipDismissed = true),
+                  ),
+                ],
+              ),
+            ),
+
           // Main Body: Responsive Split View (side-by-side on wide, stacked on narrow)
           Expanded(
             child: LayoutBuilder(
@@ -2641,7 +2698,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                 tr('networkProxy.noSessionsHint'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: AppFontSize.subtitle,
                                   color: theme.hintColor,
                                 ),
                               ),

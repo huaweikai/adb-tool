@@ -620,17 +620,35 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
-                    child: Text(
-                      widget.running
-                          ? tr(
-                              'networkProxy.deviceProxyServerRunningHint',
-                              {'port': '${widget.port}', 'lan': lanLabel},
-                            )
-                          : tr('networkProxy.deviceProxyServerStoppedHint'),
-                      style: TextStyle(
-                        fontSize: AppFontSize.body,
-                        color: theme.colorScheme.onSurface,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          widget.running
+                              ? tr(
+                                  'networkProxy.deviceProxyServerRunningHint',
+                                  {'port': '${widget.port}', 'lan': lanLabel},
+                                )
+                              : tr('networkProxy.deviceProxyServerStoppedHint'),
+                          style: TextStyle(
+                            fontSize: AppFontSize.body,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                        if (widget.running) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            tr('networkProxy.restartAppTip'),
+                            style: TextStyle(
+                              fontSize: AppFontSize.subtitle,
+                              fontWeight: FontWeight.w500,
+                              height: 1.35,
+                              color: theme.colorScheme.onSurface,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],
