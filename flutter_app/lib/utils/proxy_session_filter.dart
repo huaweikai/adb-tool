@@ -269,6 +269,22 @@ List<ClientSourceOption> collectClientSourceOptions(
   return list;
 }
 
+const int slowRequestThresholdMs = 1000;
+const int verySlowRequestThresholdMs = 3000;
+
+enum SessionLatencyTier { normal, slow, verySlow }
+
+/// Classifies request latency for visual emphasis in the proxy session list.
+SessionLatencyTier sessionLatencyTier(int durationMs) {
+  if (durationMs >= verySlowRequestThresholdMs) {
+    return SessionLatencyTier.verySlow;
+  }
+  if (durationMs >= slowRequestThresholdMs) {
+    return SessionLatencyTier.slow;
+  }
+  return SessionLatencyTier.normal;
+}
+
 class ProxySessionFilterConfig {
   final String query;
   final String methodFilter;
@@ -280,6 +296,7 @@ class ProxySessionFilterConfig {
   final bool hideTunnels;
   final bool onlyErrors;
   final bool hideStaticAssets;
+  final bool searchBody;
   final Set<String> focusedHosts;
   final Set<String> ignoredHosts;
 
@@ -294,6 +311,7 @@ class ProxySessionFilterConfig {
     this.hideTunnels = false,
     this.onlyErrors = false,
     this.hideStaticAssets = false,
+    this.searchBody = false,
     this.focusedHosts = const {},
     this.ignoredHosts = const {},
   });
@@ -315,6 +333,89 @@ bool _matchesStatusExpr(int statusCode, String expr) {
     }
   }
   return false;
+}
+
+bool _matchesDurationExpr(int durationMs, String rawExpr) {
+  final expr = rawExpr.trim().toLowerCase();
+  if (expr.isEmpty) return false;
+
+  int? parseMs(String s) {
+    var v = s.trim();
+    if (v.endsWith('ms')) {
+      v = v.substring(0, v.length - 2).trim();
+      return int.tryParse(v);
+    }
+    if (v.endsWith('s')) {
+      final sec = double.tryParse(v.substring(0, v.length - 1).trim());
+      return sec != null ? (sec * 1000).round() : null;
+    }
+    return int.tryParse(v);
+  }
+
+  if (expr.contains('..')) {
+    final parts = expr.split('..');
+    if (parts.length == 2) {
+      final low = parseMs(parts[0]);
+      final high = parseMs(parts[1]);
+      if (low != null && high != null) {
+        return durationMs >= low && durationMs <= high;
+      }
+    }
+    return false;
+  }
+  if (expr.startsWith('>=')) {
+    final n = parseMs(expr.substring(2));
+    return n != null && durationMs >= n;
+  }
+  if (expr.startsWith('<=')) {
+    final n = parseMs(expr.substring(2));
+    return n != null && durationMs <= n;
+  }
+  if (expr.startsWith('>')) {
+    final n = parseMs(expr.substring(1));
+    return n != null && durationMs > n;
+  }
+  if (expr.startsWith('<')) {
+    final n = parseMs(expr.substring(1));
+    return n != null && durationMs < n;
+  }
+  final n = parseMs(expr);
+  return n != null && durationMs >= n;
+}
+
+bool _matchesHeaders(ProxySession s, String needle) {
+  if (needle.isEmpty) return false;
+  final eqIdx = needle.indexOf('=');
+  if (eqIdx > 0 && eqIdx < needle.length - 1) {
+    final kNeedle = needle.substring(0, eqIdx).trim();
+    final vNeedle = needle.substring(eqIdx + 1).trim();
+    bool checkMap(Map<String, String> headers) {
+      for (final e in headers.entries) {
+        if (e.key.toLowerCase().contains(kNeedle) &&
+            e.value.toLowerCase().contains(vNeedle)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    return checkMap(s.reqHeaders) || checkMap(s.respHeaders);
+  }
+  bool containsAny(Map<String, String> headers) {
+    for (final e in headers.entries) {
+      if (e.key.toLowerCase().contains(needle) ||
+          e.value.toLowerCase().contains(needle)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return containsAny(s.reqHeaders) || containsAny(s.respHeaders);
+}
+
+bool _matchesTextBody(String body, String needle) {
+  return body.isNotEmpty && body.toLowerCase().contains(needle);
 }
 
 bool _matchesSingleToken(
@@ -374,17 +475,53 @@ bool _matchesSingleToken(
               cid.contains(term) || cname.contains(term) || rawIp.contains(term),
         );
         break;
+      case 'body':
+      case 'b':
+        matched = _matchesTextBody(s.reqBody, value) ||
+            (!s.isBase64Response && _matchesTextBody(s.respBody, value));
+        break;
+      case 'req':
+      case 'reqbody':
+        matched = _matchesTextBody(s.reqBody, value);
+        break;
+      case 'resp':
+      case 'res':
+      case 'respbody':
+        matched = !s.isBase64Response && _matchesTextBody(s.respBody, value);
+        break;
+      case 'header':
+      case 'hdr':
+        matched = _matchesHeaders(s, value);
+        break;
+      case 'ms':
+      case 'duration':
+      case 'time':
+      case 'slow':
+        matched = _matchesDurationExpr(s.durationMs, value);
+        break;
       default:
-        matched = _matchesPlainKeyword(s, token);
+        matched = _matchesPlainKeyword(
+          s,
+          token,
+          searchBody: config.searchBody,
+        );
     }
   } else {
-    matched = _matchesPlainKeyword(s, token);
+    matched = _matchesPlainKeyword(
+      s,
+      token,
+      searchBody: config.searchBody,
+    );
   }
 
   return negate ? !matched : matched;
 }
 
-bool _matchesPlainKeyword(ProxySession s, String keyword) {
+bool _matchesPlainKeyword(
+  ProxySession s,
+  String keyword, {
+  bool searchBody = false,
+}) {
   if (s.url.toLowerCase().contains(keyword) ||
       s.host.toLowerCase().contains(keyword) ||
       (s.matchedRule?.toLowerCase().contains(keyword) ?? false)) {
@@ -394,7 +531,16 @@ bool _matchesPlainKeyword(ProxySession s, String keyword) {
   // while keeping text keywords like "get" strictly matched against URL/host/rule
   // so typing "get" does not accidentally match every GET request.
   if (keyword.length == 3 && int.tryParse(keyword) != null) {
-    return s.statusCode.toString() == keyword;
+    if (s.statusCode.toString() == keyword) {
+      return true;
+    }
+  }
+  if (searchBody) {
+    if (_matchesTextBody(s.reqBody, keyword) ||
+        (!s.isBase64Response && _matchesTextBody(s.respBody, keyword)) ||
+        _matchesHeaders(s, keyword)) {
+      return true;
+    }
   }
   return false;
 }

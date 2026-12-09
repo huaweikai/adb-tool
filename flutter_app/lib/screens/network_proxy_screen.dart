@@ -56,6 +56,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _hideTunnels = false;
   bool _onlyErrors = false;
   bool _hideStaticAssets = false;
+  bool _searchBody = false;
   final Set<String> _focusedHosts = {};
   final Set<String> _ignoredHosts = {};
   double _listPaneWidth = 420.0;
@@ -3059,6 +3060,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       'method:post',
       'status:4xx',
       'status:5xx',
+      'ms:>1000',
+      'body:error',
+      'header:authorization',
       'device:local',
       'host:api.',
       '-qr_code',
@@ -3267,6 +3271,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         hideTunnels: _hideTunnels,
         onlyErrors: _onlyErrors,
         hideStaticAssets: _hideStaticAssets,
+        searchBody: _searchBody,
         focusedHosts: _focusedHosts,
         ignoredHosts: _ignoredHosts,
       ),
@@ -4145,6 +4150,19 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 final filterChips = <Widget>[
                   if (!showClientInline) clientSelector,
                   FilterChip(
+                    key: const ValueKey('proxy_search_body_chip'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: Text(tr('networkProxy.searchBody')),
+                    selected: _searchBody,
+                    onSelected: (val) => setState(() => _searchBody = val),
+                    avatar: Icon(
+                      Icons.find_in_page_outlined,
+                      size: 15,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  FilterChip(
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: Text(tr('networkProxy.onlyErrors')),
@@ -4931,14 +4949,52 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                         ),
                                       ),
                                       const SizedBox(width: 6),
-                                      Text(
-                                        '${session.durationMs}ms · ${_formatSize(session.responseSize)}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: theme.hintColor,
-                                        ),
+                                      Builder(
+                                        builder: (_) {
+                                          final tier = sessionLatencyTier(
+                                            session.durationMs,
+                                          );
+                                          final durationColor =
+                                              tier == SessionLatencyTier.verySlow
+                                                  ? semantic.danger
+                                                  : (tier ==
+                                                          SessionLatencyTier
+                                                              .slow
+                                                      ? semantic.warning
+                                                      : theme.hintColor);
+                                          final durationWeight =
+                                              tier == SessionLatencyTier.verySlow
+                                                  ? FontWeight.w700
+                                                  : (tier ==
+                                                          SessionLatencyTier
+                                                              .slow
+                                                      ? FontWeight.w600
+                                                      : FontWeight.normal);
+                                          return Text.rich(
+                                            TextSpan(
+                                              children: [
+                                                TextSpan(
+                                                  text: '${session.durationMs}ms',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: durationWeight,
+                                                    color: durationColor,
+                                                  ),
+                                                ),
+                                                TextSpan(
+                                                  text:
+                                                      ' · ${_formatSize(session.responseSize)}',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    color: theme.hintColor,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),

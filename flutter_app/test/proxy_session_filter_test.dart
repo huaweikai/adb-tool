@@ -383,5 +383,168 @@ void main() {
         '本机',
       );
     });
+
+    test('supports body/req/resp/header search, searchBody toggle, and duration filtering', () {
+      const richSessions = [
+        ProxySession(
+          id: 'fast_order',
+          timestamp: 1,
+          method: 'POST',
+          url: 'https://api.shop.com/v1/checkout',
+          host: 'api.shop.com',
+          path: '/v1/checkout',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 180,
+          reqHeaders: {'Authorization': 'Bearer tok_abc', 'X-Trace': 'tr-001'},
+          reqBody: '{"orderId":"ORD_9981"}',
+          reqSize: 22,
+          respHeaders: {'Content-Type': 'application/json'},
+          respBody: '{"code":5001,"msg":"库存不足"}',
+          respSize: 32,
+          isMocked: false,
+          clientIP: '127.0.0.1',
+        ),
+        ProxySession(
+          id: 'slow_img',
+          timestamp: 2,
+          method: 'GET',
+          url: 'https://cdn.shop.com/banner.png',
+          host: 'cdn.shop.com',
+          path: '/banner.png',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 1450,
+          reqHeaders: {},
+          reqBody: '',
+          reqSize: 0,
+          respHeaders: {'Content-Type': 'image/png'},
+          respBody: 'ORD_9981_BASE64_SHOULD_NOT_MATCH',
+          respBodyEncoding: 'base64',
+          respSize: 102400,
+          isMocked: false,
+          clientIP: '127.0.0.1',
+        ),
+        ProxySession(
+          id: 'very_slow_api',
+          timestamp: 3,
+          method: 'GET',
+          url: 'https://api.shop.com/v1/report',
+          host: 'api.shop.com',
+          path: '/v1/report',
+          scheme: 'https',
+          statusCode: 200,
+          statusText: 'OK',
+          durationMs: 3600,
+          reqHeaders: {'X-Env': 'staging'},
+          reqBody: '',
+          reqSize: 0,
+          respHeaders: {'X-Cache': 'MISS'},
+          respBody: '{"rows":120}',
+          respSize: 12,
+          isMocked: false,
+          clientIP: '127.0.0.1',
+        ),
+      ];
+
+      // Latency tier classification
+      expect(sessionLatencyTier(180), SessionLatencyTier.normal);
+      expect(sessionLatencyTier(1450), SessionLatencyTier.slow);
+      expect(sessionLatencyTier(3600), SessionLatencyTier.verySlow);
+
+      // Plain keyword with searchBody=false does NOT match body text
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'ord_9981'),
+        ),
+        isEmpty,
+      );
+
+      // Plain keyword with searchBody=true matches req/resp body & skips base64 image
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'ord_9981', searchBody: true),
+        ).map((e) => e.id).toList(),
+        ['fast_order'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: '库存不足', searchBody: true),
+        ).map((e) => e.id).toList(),
+        ['fast_order'],
+      );
+
+      // Structured body / req / resp / header tokens work even with searchBody=false
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'req:ord_9981'),
+        ).map((e) => e.id).toList(),
+        ['fast_order'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'resp:rows'),
+        ).map((e) => e.id).toList(),
+        ['very_slow_api'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'body:ord_9981'),
+        ).map((e) => e.id).toList(),
+        ['fast_order'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'header:x-cache=miss'),
+        ).map((e) => e.id).toList(),
+        ['very_slow_api'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'header:tok_abc'),
+        ).map((e) => e.id).toList(),
+        ['fast_order'],
+      );
+
+      // Duration expressions (ms:>1000, ms:1000..2000, ms:<500, slow:3s)
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'ms:>1000'),
+        ).map((e) => e.id).toList(),
+        ['slow_img', 'very_slow_api'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'ms:1000..2000'),
+        ).map((e) => e.id).toList(),
+        ['slow_img'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'ms:<500'),
+        ).map((e) => e.id).toList(),
+        ['fast_order'],
+      );
+      expect(
+        filterProxySessions(
+          richSessions,
+          const ProxySessionFilterConfig(query: 'slow:3s'),
+        ).map((e) => e.id).toList(),
+        ['very_slow_api'],
+      );
+    });
   });
 }
