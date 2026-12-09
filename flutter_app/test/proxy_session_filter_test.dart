@@ -189,5 +189,52 @@ void main() {
       );
       expect(res.map((e) => e.id).toList(), ['err']);
     });
+
+    test('plain keyword "get" matches URL/host only, not HTTP method', () {
+      final extra = [
+        _makeSession(
+          id: 'get_home',
+          method: 'GET',
+          url: 'https://api.example.com/v1/home',
+        ),
+        _makeSession(
+          id: 'post_get_user',
+          method: 'POST',
+          url: 'https://api.example.com/v1/getUser',
+        ),
+      ];
+      final byKeyword = filterProxySessions(
+        extra,
+        const ProxySessionFilterConfig(query: 'get'),
+      );
+      expect(byKeyword.map((e) => e.id).toList(), ['post_get_user']);
+
+      final byMethodDropdown = filterProxySessions(
+        extra,
+        const ProxySessionFilterConfig(methodFilter: 'GET'),
+      );
+      expect(byMethodDropdown.map((e) => e.id).toList(), ['get_home']);
+    });
+
+    test('supports structured tokens: method:, status:, host:, and -exclude',
+        () {
+      final byMethod = filterProxySessions(
+        sessions,
+        const ProxySessionFilterConfig(query: 'method:post'),
+      );
+      expect(byMethod.map((e) => e.id).toList(), ['err']);
+
+      final byStatusClass = filterProxySessions(
+        sessions,
+        const ProxySessionFilterConfig(query: 'status:5xx'),
+      );
+      expect(byStatusClass.map((e) => e.id).toList(), ['err']);
+
+      final byHostAndExclude = filterProxySessions(
+        sessions,
+        const ProxySessionFilterConfig(query: 'host:api.example.com -order'),
+      );
+      expect(byHostAndExclude.map((e) => e.id).toList(), ['ok']);
+    });
   });
 }

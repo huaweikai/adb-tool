@@ -443,13 +443,15 @@ class _QuickFieldMockDialogState extends State<_QuickFieldMockDialog> {
                       ],
                     )
                   else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: patchModeCard),
-                        const SizedBox(width: 10),
-                        Expanded(child: fullMockModeCard),
-                      ],
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: patchModeCard),
+                          const SizedBox(width: 10),
+                          Expanded(child: fullMockModeCard),
+                        ],
+                      ),
                     ),
 
               if (matchingRule != null) ...[
@@ -1838,6 +1840,7 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                   decoration: InputDecoration(
                     labelText: tr('networkProxy.ruleDelayMs'),
                     hintText: '0',
+                    suffixText: 'ms',
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -2093,13 +2096,14 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                   ),
                 if (_action != 'fault')
                   SizedBox(
-                    width: 120,
+                    width: 140,
                     child: TextField(
                       controller: _delayCtrl,
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
                         labelText: tr('networkProxy.ruleDelayMs'),
                         hintText: '0',
+                        suffixText: 'ms',
                         border: const OutlineInputBorder(),
                         isDense: true,
                       ),
@@ -2166,13 +2170,14 @@ class _MockRuleEditDialogState extends State<MockRuleEditDialog> {
                   ),
                   const SizedBox(width: 8),
                   SizedBox(
-                    width: 108,
+                    width: 140,
                     child: TextField(
                       controller: _delayCtrl,
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
                         labelText: tr('networkProxy.ruleDelayMs'),
                         hintText: '0',
+                        suffixText: 'ms',
                         border: const OutlineInputBorder(),
                         isDense: true,
                       ),

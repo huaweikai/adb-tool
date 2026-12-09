@@ -104,6 +104,7 @@ bool isStaticAssetSession(ProxySession session) {
 
 class ProxySessionFilterConfig {
   final String query;
+  final String methodFilter;
   final bool onlyMocked;
   final bool hideTunnels;
   final bool onlyErrors;
@@ -113,6 +114,7 @@ class ProxySessionFilterConfig {
 
   const ProxySessionFilterConfig({
     this.query = '',
+    this.methodFilter = '',
     this.onlyMocked = false,
     this.hideTunnels = false,
     this.onlyErrors = false,
@@ -122,15 +124,100 @@ class ProxySessionFilterConfig {
   });
 }
 
+bool _matchesStatusExpr(int statusCode, String expr) {
+  final parts = expr.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty);
+  for (final part in parts) {
+    if (part.length == 3 && part.endsWith('xx')) {
+      final prefix = int.tryParse(part[0]);
+      if (prefix != null && statusCode ~/ 100 == prefix) {
+        return true;
+      }
+    } else {
+      final code = int.tryParse(part);
+      if (code != null && statusCode == code) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool _matchesSingleToken(ProxySession s, String rawToken) {
+  bool negate = false;
+  var token = rawToken;
+  if (token.startsWith('-') && token.length > 1) {
+    negate = true;
+    token = token.substring(1);
+  }
+
+  bool matched;
+  final colonIdx = token.indexOf(':');
+  if (colonIdx > 0 && colonIdx < token.length - 1) {
+    final prefix = token.substring(0, colonIdx);
+    final value = token.substring(colonIdx + 1);
+    switch (prefix) {
+      case 'method':
+      case 'm':
+        final allowed = value
+            .split(',')
+            .map((e) => e.trim().toUpperCase())
+            .where((e) => e.isNotEmpty)
+            .toSet();
+        matched = allowed.contains(s.method.toUpperCase());
+        break;
+      case 'status':
+      case 's':
+        matched = _matchesStatusExpr(s.statusCode, value);
+        break;
+      case 'host':
+      case 'domain':
+      case 'h':
+        final host = extractSessionHost(s);
+        matched = host.contains(value);
+        break;
+      default:
+        matched = _matchesPlainKeyword(s, token);
+    }
+  } else {
+    matched = _matchesPlainKeyword(s, token);
+  }
+
+  return negate ? !matched : matched;
+}
+
+bool _matchesPlainKeyword(ProxySession s, String keyword) {
+  if (s.url.toLowerCase().contains(keyword) ||
+      s.host.toLowerCase().contains(keyword) ||
+      (s.matchedRule?.toLowerCase().contains(keyword) ?? false)) {
+    return true;
+  }
+  // Allow plain 3-digit numbers like "404" or "500" to match statusCode too,
+  // while keeping text keywords like "get" strictly matched against URL/host/rule
+  // so typing "get" does not accidentally match every GET request.
+  if (keyword.length == 3 && int.tryParse(keyword) != null) {
+    return s.statusCode.toString() == keyword;
+  }
+  return false;
+}
+
 List<ProxySession> filterProxySessions(
   List<ProxySession> sessions,
   ProxySessionFilterConfig config,
 ) {
-  final q = config.query.trim().toLowerCase();
+  final tokens = config.query
+      .trim()
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((t) => t.isNotEmpty)
+      .toList();
+  final methodFilter = config.methodFilter.trim().toUpperCase();
   final hasFocus = config.focusedHosts.isNotEmpty;
   final hasIgnore = config.ignoredHosts.isNotEmpty;
 
   return sessions.where((s) {
+    if (methodFilter.isNotEmpty && s.method.toUpperCase() != methodFilter) {
+      return false;
+    }
     if (config.onlyMocked && !s.isMocked) return false;
     if (config.hideTunnels && s.method.toUpperCase() == 'CONNECT') return false;
     if (config.onlyErrors && !isErrorSession(s)) return false;
@@ -142,11 +229,10 @@ List<ProxySession> filterProxySessions(
       if (hasIgnore && config.ignoredHosts.contains(host)) return false;
     }
 
-    if (q.isEmpty) return true;
-    return s.url.toLowerCase().contains(q) ||
-        s.host.toLowerCase().contains(q) ||
-        s.method.toLowerCase().contains(q) ||
-        s.statusCode.toString().contains(q) ||
-        (s.matchedRule?.toLowerCase().contains(q) ?? false);
+    if (tokens.isEmpty) return true;
+    for (final token in tokens) {
+      if (!_matchesSingleToken(s, token)) return false;
+    }
+    return true;
   }).toList();
 }

@@ -44,6 +44,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   ProxySession? _selectedSession;
   bool _hasImportedSessions = false;
   String _searchFilter = '';
+  String _methodFilter = '';
   bool _onlyMocked = false;
   bool _hideTunnels = false;
   bool _onlyErrors = false;
@@ -2062,6 +2063,95 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  void _showFilterHelpDialog() {
+    final theme = Theme.of(context);
+    final semantic = AppSemanticColors.of(context);
+    const examples = [
+      'method:get',
+      'method:post',
+      'status:4xx',
+      'status:5xx',
+      'host:api.',
+      '-qr_code',
+    ];
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.help_outline, size: 20, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                tr('networkProxy.filterHelpTitle'),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(
+                tr('networkProxy.filterSyntaxHelp'),
+                style: const TextStyle(fontSize: AppFontSize.subtitle, height: 1.5),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                tr('networkProxy.filterQuickExamples'),
+                style: TextStyle(
+                  fontSize: AppFontSize.body,
+                  fontWeight: FontWeight.w600,
+                  color: theme.hintColor,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: examples
+                    .map(
+                      (ex) => ActionChip(
+                        label: Text(
+                          ex,
+                          style: TextStyle(
+                            fontFamily: AppFontFamily.mono,
+                            fontFamilyFallback: AppFontFamily.monoFallback,
+                            fontSize: AppFontSize.body,
+                          ),
+                        ),
+                        backgroundColor: semantic.surfaceSubtle,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          final current = _searchCtrl.text.trim();
+                          final next = current.isEmpty ? ex : '$current $ex';
+                          _searchCtrl.text = next;
+                          _searchCtrl.selection = TextSelection.collapsed(
+                            offset: next.length,
+                          );
+                          setState(() => _searchFilter = next);
+                          Navigator.pop(ctx);
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('networkProxy.close')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildDeviceProxyButton(
     BuildContext context, {
     required List<AndroidProxyTarget> androidTargets,
@@ -2164,6 +2254,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       _sessions,
       ProxySessionFilterConfig(
         query: _searchFilter,
+        methodFilter: _methodFilter,
         onlyMocked: _onlyMocked,
         hideTunnels: _hideTunnels,
         onlyErrors: _onlyErrors,
@@ -2434,30 +2525,148 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             ),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final searchField = SizedBox(
-                  height: 36,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (val) =>
-                        setState(() => _searchFilter = val.trim()),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      hintText: tr('networkProxy.filterHint'),
-                      contentPadding: EdgeInsets.zero,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
+                const methodOptions = [
+                  '',
+                  'GET',
+                  'POST',
+                  'PUT',
+                  'PATCH',
+                  'DELETE',
+                  'HEAD',
+                  'OPTIONS',
+                ];
+                final methodColor = _methodFilter.isNotEmpty
+                    ? _getMethodColor(_methodFilter)
+                    : theme.colorScheme.onSurfaceVariant;
+                final methodSelector = PopupMenuButton<String>(
+                  key: const ValueKey('proxy_method_filter_btn'),
+                  tooltip: tr('networkProxy.methodAll'),
+                  initialValue: _methodFilter,
+                  onSelected: (val) => setState(() => _methodFilter = val),
+                  itemBuilder: (_) => methodOptions
+                      .map(
+                        (m) => PopupMenuItem<String>(
+                          value: m,
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 18,
+                                child: _methodFilter == m
+                                    ? Icon(
+                                        Icons.check,
+                                        size: 15,
+                                        color: theme.colorScheme.primary,
+                                      )
+                                    : null,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                m.isEmpty ? tr('networkProxy.methodAll') : m,
+                                style: TextStyle(
+                                  fontWeight: m.isEmpty
+                                      ? FontWeight.normal
+                                      : FontWeight.bold,
+                                  color: m.isEmpty ? null : _getMethodColor(m),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: _methodFilter.isNotEmpty
+                          ? methodColor.withValues(alpha: 0.12)
+                          : theme.cardColor,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _methodFilter.isNotEmpty
+                            ? methodColor.withValues(alpha: 0.55)
+                            : theme.dividerColor.withValues(alpha: 0.6),
                       ),
-                      suffixIcon: _searchFilter.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear, size: 16),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() => _searchFilter = '');
-                              },
-                            )
-                          : null,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _methodFilter.isEmpty
+                              ? tr('networkProxy.methodAll')
+                              : _methodFilter,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: _methodFilter.isNotEmpty
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                            color: methodColor,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.arrow_drop_down,
+                          size: 18,
+                          color: methodColor,
+                        ),
+                      ],
                     ),
                   ),
+                );
+                final searchField = Row(
+                  children: [
+                    methodSelector,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SizedBox(
+                        height: 36,
+                        child: TextField(
+                          controller: _searchCtrl,
+                          onChanged: (val) =>
+                              setState(() => _searchFilter = val.trim()),
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.search, size: 18),
+                            hintText: tr('networkProxy.filterHint'),
+                            contentPadding: EdgeInsets.zero,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            suffixIcon: _searchFilter.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear, size: 16),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    ),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() => _searchFilter = '');
+                                    },
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      key: const ValueKey('proxy_filter_help_btn'),
+                      tooltip: tr('networkProxy.filterSyntaxHelp'),
+                      icon: Icon(
+                        Icons.help_outline,
+                        size: 18,
+                        color: theme.hintColor,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      onPressed: _showFilterHelpDialog,
+                    ),
+                  ],
                 );
                 final filterChips = <Widget>[
                   FilterChip(
@@ -2569,7 +2778,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (constraints.maxWidth >= 900)
+                    if (constraints.maxWidth >= 1320)
                       Row(
                         children: [
                           Expanded(child: searchField),
