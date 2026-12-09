@@ -411,3 +411,46 @@ func TestProxyHandlerReplay(t *testing.T) {
 		t.Fatalf("unexpected replay session: %+v", got)
 	}
 }
+
+func TestProxyHandlerThrottle(t *testing.T) {
+	s := newTestProxyServer(t)
+
+	// GET default disabled profile
+	w := httptest.NewRecorder()
+	s.handleProxyThrottle(w, httptest.NewRequest(http.MethodGet, "/api/proxy/throttle", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET throttle, got %d", w.Code)
+	}
+
+	// POST weak-network profile
+	payload, _ := json.Marshal(proxy.ThrottleProfile{
+		Enabled:        true,
+		Preset:         "elevator",
+		MinDelayMs:     500,
+		MaxDelayMs:     2500,
+		DownloadKbps:   120,
+		UploadKbps:     60,
+		DropRatePct:    15,
+		DropMode:       "drop",
+		TargetClientID: "usb:SER_A",
+		HostPattern:    "*.example.com",
+	})
+	w2 := httptest.NewRecorder()
+	s.handleProxyThrottle(w2, httptest.NewRequest(http.MethodPost, "/api/proxy/throttle", bytes.NewReader(payload)))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 on POST throttle, got %d: %s", w2.Code, w2.Body.String())
+	}
+
+	var resp apiResponse
+	if err := json.Unmarshal(w2.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode apiResponse: %v", err)
+	}
+	dataBytes, _ := json.Marshal(resp.Data)
+	var got proxy.ThrottleProfile
+	if err := json.Unmarshal(dataBytes, &got); err != nil {
+		t.Fatalf("decode ThrottleProfile: %v", err)
+	}
+	if !got.Enabled || got.MinDelayMs != 500 || got.MaxDelayMs != 2500 || got.DownloadKbps != 120 || got.DropRatePct != 15 || got.TargetClientID != "usb:SER_A" {
+		t.Fatalf("unexpected saved throttle profile: %+v", got)
+	}
+}

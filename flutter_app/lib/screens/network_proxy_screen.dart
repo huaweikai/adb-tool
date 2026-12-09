@@ -12,6 +12,7 @@ import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../models/mock_rule.dart';
 import '../models/proxy_session.dart';
+import '../models/proxy_throttle.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../utils/jwt_utils.dart';
@@ -21,6 +22,7 @@ import '../widgets/device_proxy_dialog.dart';
 import '../widgets/json_body_viewer.dart';
 import '../widgets/mock_rule_edit_dialog.dart';
 import '../widgets/page_header_bar.dart';
+import '../widgets/proxy_throttle_dialog.dart';
 import '../widgets/request_replay_dialog.dart';
 
 class NetworkProxyScreen extends StatefulWidget {
@@ -57,6 +59,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   List<MockRule> _rules = [];
   List<String> _passthroughHosts = [];
+  ProxyThrottleProfile _throttle = const ProxyThrottleProfile();
+  bool _throttleBusy = false;
   Map<String, String> _deviceProxies = {};
   SystemProxyStatus? _sysProxyStatus;
   bool _sysProxyBusy = false;
@@ -219,6 +223,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       if (!mounted) return;
       setState(() {
         _status = status;
+        if (!_throttleBusy) {
+          _throttle = status.throttle;
+        }
         if (status.ips.isNotEmpty) {
           if (_selectedIp == null || !status.ips.contains(_selectedIp)) {
             _selectedIp = status.ips.first;
@@ -250,6 +257,81 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       final st = await _api.getSystemProxyStatus();
       if (mounted) setState(() => _sysProxyStatus = st);
     } catch (_) {}
+  }
+
+  Future<void> _openThrottleDialog(
+    List<AndroidProxyTarget> androidTargets,
+    List<ClientSourceOption> clientSourceOptions,
+  ) async {
+    if (_throttleBusy) return;
+    final seen = <String>{};
+    final targets = <ThrottleClientTargetOption>[];
+    for (final opt in clientSourceOptions) {
+      if (opt.id == 'replay' || opt.id == 'har') continue;
+      if (seen.add(opt.id)) {
+        targets.add(ThrottleClientTargetOption(id: opt.id, label: opt.label));
+      }
+    }
+    for (final d in androidTargets) {
+      if (d.hasUsb) {
+        final usbId = 'usb:${d.preferredAdbSerial}';
+        if (seen.add(usbId)) {
+          targets.add(
+            ThrottleClientTargetOption(id: usbId, label: d.displayName),
+          );
+        }
+      }
+    }
+    if (seen.add('local')) {
+      targets.add(
+        ThrottleClientTargetOption(
+          id: 'local',
+          label: tr('networkProxy.clientLocal'),
+        ),
+      );
+    }
+
+    final result = await showProxyThrottleDialog(
+      context,
+      initialProfile: _throttle,
+      clientTargets: targets,
+    );
+    if (result == null || !mounted) return;
+    await _saveThrottleProfile(result);
+  }
+
+  Future<void> _saveThrottleProfile(ProxyThrottleProfile profile) async {
+    setState(() => _throttleBusy = true);
+    try {
+      final saved = await _api.setProxyThrottle(profile);
+      if (!mounted) return;
+      setState(() => _throttle = saved);
+      final summary = saved.formatCompactSummary(
+        offlineLabel: tr('networkProxy.throttleOfflineShort'),
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved.enabled
+                ? tr('networkProxy.throttleSavedOn', {
+                    'summary': summary.isNotEmpty ? summary : 'ON',
+                  })
+                : tr('networkProxy.throttleSavedOff'),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppSemanticColors.of(context).danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _throttleBusy = false);
+    }
   }
 
   Future<void> _installLocalCa() async {
@@ -2886,6 +2968,45 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     '${tr('networkProxy.mockRules')} (${_rules.where((r) => r.enabled).length})',
                   ),
                 ),
+                // Global Weak Network Throttle button
+                Builder(
+                  builder: (_) {
+                    final throttleOn = _throttle.enabled;
+                    final summary = _throttle.formatCompactSummary(
+                      offlineLabel: tr('networkProxy.throttleOfflineShort'),
+                    );
+                    return OutlinedButton.icon(
+                      key: const ValueKey('network_proxy_throttle_btn'),
+                      onPressed: _throttleBusy
+                          ? null
+                          : () => _openThrottleDialog(
+                                androidTargets,
+                                clientSourceOptions,
+                              ),
+                      style: throttleOn
+                          ? OutlinedButton.styleFrom(
+                              backgroundColor:
+                                  semantic.warning.withValues(alpha: 0.12),
+                              side: BorderSide(
+                                color: semantic.warning.withValues(alpha: 0.8),
+                              ),
+                              foregroundColor: semantic.warning,
+                            )
+                          : null,
+                      icon: Icon(
+                        throttleOn ? Icons.network_check : Icons.speed,
+                        size: 16,
+                      ),
+                      label: Text(
+                        throttleOn
+                            ? tr('networkProxy.throttleBtnActive', {
+                                'summary': summary.isNotEmpty ? summary : 'ON',
+                              })
+                            : tr('networkProxy.throttleBtn'),
+                      ),
+                    );
+                  },
+                ),
                 // SSL Passthrough button
                 OutlinedButton.icon(
                   onPressed: _openPassthroughDialog,
@@ -3436,6 +3557,89 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               },
             ),
           ),
+
+          // Active Global Weak-Network Banner (never let QA forget throttling is ON)
+          if (_throttle.enabled)
+            Builder(
+              builder: (_) {
+                final summaryParts = <String>[];
+                final compact = _throttle.formatCompactSummary(
+                  offlineLabel: tr('networkProxy.throttleOfflineShort'),
+                );
+                if (compact.isNotEmpty) summaryParts.add(compact);
+                if (_throttle.targetClientId.isNotEmpty) {
+                  summaryParts.add(
+                    formatClientFilterFallbackLabel(
+                      _throttle.targetClientId,
+                      wifiIpLabels: wifiIpLabels,
+                      localLabel: localLabel,
+                      replayLabel: replayLabel,
+                    ),
+                  );
+                }
+                if (_throttle.hostPattern.isNotEmpty) {
+                  summaryParts.add(_throttle.hostPattern);
+                }
+                final summaryText = summaryParts.join(' · ');
+                return Container(
+                  key: const ValueKey('network_proxy_throttle_banner'),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: semantic.danger.withValues(alpha: 0.09),
+                    border: Border(
+                      bottom: BorderSide(
+                        color: semantic.danger.withValues(alpha: 0.3),
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.network_check,
+                        size: 17,
+                        color: semantic.danger,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          tr('networkProxy.throttleActiveBanner', {
+                            'summary':
+                                summaryText.isNotEmpty ? summaryText : 'ON',
+                          }),
+                          style: TextStyle(
+                            fontSize: AppFontSize.subtitle,
+                            fontWeight: FontWeight.w600,
+                            color: semantic.danger,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('network_proxy_throttle_banner_off'),
+                        onPressed: _throttleBusy
+                            ? null
+                            : () => _saveThrottleProfile(
+                                  _throttle.copyWith(
+                                    enabled: false,
+                                    preset: 'off',
+                                  ),
+                                ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: semantic.danger,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        icon: const Icon(Icons.power_settings_new, size: 15),
+                        label: Text(tr('networkProxy.throttleDisableNow')),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
 
           // Restart-App Tip Banner (shown when capture or any device proxy is active)
           if (!_restartTipDismissed &&

@@ -1,5 +1,6 @@
 import 'package:adb_tool/models/mock_rule.dart';
 import 'package:adb_tool/models/proxy_session.dart';
+import 'package:adb_tool/models/proxy_throttle.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:dio/dio.dart';
 
@@ -94,6 +95,7 @@ class ProxyServerStatus {
   final List<String> lanIps;
   final int sessionCount;
   final int ruleCount;
+  final ProxyThrottleProfile throttle;
 
   const ProxyServerStatus({
     required this.running,
@@ -101,6 +103,7 @@ class ProxyServerStatus {
     required this.lanIps,
     required this.sessionCount,
     required this.ruleCount,
+    this.throttle = const ProxyThrottleProfile(),
   });
 
   List<String> get ips => lanIps;
@@ -110,12 +113,21 @@ class ProxyServerStatus {
     if (json['lanIps'] is List) {
       ips = (json['lanIps'] as List).map((e) => e.toString()).toList();
     }
+    final rawThrottle = json['throttle'];
+    final throttle = rawThrottle is Map<String, dynamic>
+        ? ProxyThrottleProfile.fromJson(rawThrottle)
+        : (rawThrottle is Map
+            ? ProxyThrottleProfile.fromJson(
+                Map<String, dynamic>.from(rawThrottle),
+              )
+            : const ProxyThrottleProfile());
     return ProxyServerStatus(
       running: json['running'] == true,
       port: (json['port'] as num?)?.toInt() ?? 8899,
       lanIps: ips,
       sessionCount: (json['sessionCount'] as num?)?.toInt() ?? 0,
       ruleCount: (json['ruleCount'] as num?)?.toInt() ?? 0,
+      throttle: throttle,
     );
   }
 }
@@ -296,6 +308,23 @@ mixin NetworkProxyApi on ApiBase {
       return raw.map((e) => e.toString()).toList();
     }
     return [];
+  }
+
+  Future<ProxyThrottleProfile> getProxyThrottle() async {
+    final response = await dio.get('/api/proxy/throttle');
+    throwIfNotOk(response);
+    return ProxyThrottleProfile.fromJson(responseMap(response));
+  }
+
+  Future<ProxyThrottleProfile> setProxyThrottle(
+    ProxyThrottleProfile profile,
+  ) async {
+    final response = await dio.post(
+      '/api/proxy/throttle',
+      data: profile.toJson(),
+    );
+    throwIfNotOk(response);
+    return ProxyThrottleProfile.fromJson(responseMap(response));
   }
 
   Future<bool> setAdbProxy(

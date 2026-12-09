@@ -85,6 +85,7 @@ func (s *Server) handleProxyStatus(w http.ResponseWriter, r *http.Request) {
 		"sessionCount":     s.proxyServer.Sessions().Count(),
 		"ruleCount":        len(s.proxyServer.Rules().GetAll()),
 		"passthroughCount": len(s.proxyServer.Passthrough().GetAll()),
+		"throttle":         s.proxyServer.Throttle().Get(),
 	})
 }
 
@@ -285,6 +286,36 @@ func (s *Server) handleProxyPassthrough(w http.ResponseWriter, r *http.Request) 
 		updated := s.proxyServer.Passthrough().Remove(host)
 		Log.Add("proxy passthrough removed", host, nil, 0)
 		writeJSON(w, map[string]interface{}{"hosts": updated})
+
+	default:
+		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (s *Server) handleProxyThrottle(w http.ResponseWriter, r *http.Request) {
+	if s.proxyServer == nil || s.proxyServer.Throttle() == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, s.proxyServer.Throttle().Get())
+
+	case http.MethodPost, http.MethodPut:
+		defer r.Body.Close()
+		var req proxy.ThrottleProfile
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAPIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		saved := s.proxyServer.Throttle().Set(req)
+		Log.Add("proxy throttle updated", fmt.Sprintf(
+			"enabled=%v preset=%s delay=%d..%dms down=%dKB/s up=%dKB/s drop=%d%%(%s) client=%s",
+			saved.Enabled, saved.Preset, saved.MinDelayMs, saved.MaxDelayMs,
+			saved.DownloadKbps, saved.UploadKbps, saved.DropRatePct, saved.DropMode, saved.TargetClientID,
+		), nil, 0)
+		writeJSON(w, saved)
 
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")

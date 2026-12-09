@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -29,6 +31,7 @@ type Server struct {
 	caRootPath       string
 	ruleStore        *RuleStore
 	passthroughStore *PassthroughStore
+	throttleStore    *ThrottleStore
 	sysProxy         *SystemProxyManager
 	relayMgr         *DeviceRelayManager
 	sessionBuf       *SessionStore
@@ -82,6 +85,7 @@ func NewServer(cfg Config) (*Server, error) {
 
 	ruleStore := NewRuleStore(cfg.StorageDir)
 	passthroughStore := NewPassthroughStore(cfg.StorageDir)
+	throttleStore := NewThrottleStore(cfg.StorageDir)
 	sysProxy := NewSystemProxyManager(cfg.StorageDir)
 	relayMgr := NewDeviceRelayManager()
 	sessionBuf := NewSessionStore(cfg.MaxHistory)
@@ -90,6 +94,7 @@ func NewServer(cfg Config) (*Server, error) {
 		caRootPath:       caDir,
 		ruleStore:        ruleStore,
 		passthroughStore: passthroughStore,
+		throttleStore:    throttleStore,
 		sysProxy:         sysProxy,
 		relayMgr:         relayMgr,
 		sessionBuf:       sessionBuf,
@@ -470,6 +475,11 @@ func (s *Server) Passthrough() *PassthroughStore {
 	return s.passthroughStore
 }
 
+// Throttle returns the global weak-network throttle store.
+func (s *Server) Throttle() *ThrottleStore {
+	return s.throttleStore
+}
+
 // Sessions returns the SessionStore instance.
 func (s *Server) Sessions() *SessionStore {
 	return s.sessionBuf
@@ -668,6 +678,13 @@ func (a *proxyAddon) Requestheaders(f *mitmproxy.Flow) {
 	// Magic domains for mobile cert install: mitm.it and adb.tool
 	if host == "mitm.it" || host == "adb.tool" {
 		f.Response = a.handleMitmLanding(f)
+		return
+	}
+	// When global weak-network throttling is active, use go-mitmproxy's pooled
+	// upstream client so upstream idle timeouts or transient disconnects during
+	// long delays automatically redial instead of failing on a closed pinned ServerConn.
+	if _, ok := a.matchThrottle(f); ok {
+		f.UseSeparateClient = true
 	}
 }
 
@@ -685,6 +702,35 @@ func applyArtificialDelay(ms int) {
 	if clamped := clampDelayMs(ms); clamped > 0 {
 		time.Sleep(time.Duration(clamped) * time.Millisecond)
 	}
+}
+
+func flowContext(f *mitmproxy.Flow) context.Context {
+	if f != nil && f.Request != nil && f.Request.Raw() != nil {
+		return f.Request.Raw().Context()
+	}
+	return context.Background()
+}
+
+func (a *proxyAddon) matchThrottle(f *mitmproxy.Flow) (ThrottleProfile, bool) {
+	if a.server == nil || a.server.throttleStore == nil || f == nil || f.Request == nil {
+		return ThrottleProfile{}, false
+	}
+	if f.Request.Method == http.MethodConnect {
+		return ThrottleProfile{}, false
+	}
+	tp := a.server.throttleStore.Get()
+	if !tp.Enabled {
+		return ThrottleProfile{}, false
+	}
+	clientIP := ""
+	if f.ConnContext != nil && f.ConnContext.ClientConn != nil && f.ConnContext.ClientConn.Conn != nil {
+		clientIP = f.ConnContext.ClientConn.Conn.RemoteAddr().String()
+	}
+	clientID, _ := ClassifyClientOrigin(clientIP, a.server.relayMgr)
+	if !tp.Matches(clientID, extractHost(f)) {
+		return ThrottleProfile{}, false
+	}
+	return tp, true
 }
 
 // Request handles intercepted requests, matching Fault and Mock rules.
@@ -724,10 +770,6 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 			sess := a.flowToSession(f, true, faultRule.Name)
 			sess.StatusText = "Fault Dropped"
 			a.server.sessionBuf.Add(sess)
-
-			if f.ConnContext != nil && f.ConnContext.ClientConn != nil && f.ConnContext.ClientConn.Conn != nil {
-				_ = f.ConnContext.ClientConn.Conn.Close()
-			}
 			return
 		}
 
@@ -777,7 +819,96 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 		// Record and broadcast mocked session
 		sess := a.flowToSession(f, true, matchedRule.Name)
 		a.server.sessionBuf.Add(sess)
+		return
 	}
+
+	// Global weak-network throttle (delay + upload pacing + optional probabilistic drop/timeout).
+	if tp, ok := a.matchThrottle(f); ok {
+		f.UseSeparateClient = true
+
+		delayMs := tp.SampleDelayMs(nil)
+		// For buffered POST/PUT requests (!f.Stream), pace upload bandwidth here
+		// instead of wrapping reqBody in StreamRequestModifier, so Go keeps the
+		// exact Content-Length from *bytes.Reader without switching to chunked TE.
+		if !f.Stream && tp.UploadKbps > 0 && len(f.Request.Body) > 0 {
+			uploadDelayMs := int(int64(len(f.Request.Body)) * 1000 / (int64(tp.UploadKbps) * 1024))
+			delayMs += uploadDelayMs
+		}
+		if delayMs > 0 {
+			if !sleepWithContext(flowContext(f), delayMs) {
+				// Short-circuit with a synthetic response so go-mitmproxy does NOT
+				// continue forwarding a canceled request to a closed connection.
+				header := make(http.Header)
+				header.Set("X-Mocked-By", "ADB-Tool-Proxy")
+				f.Response = &mitmproxy.Response{
+					StatusCode: 499,
+					Header:     header,
+					Body:       []byte(`{"error":"request canceled while waiting in weak-network delay"}`),
+				}
+				sess := a.flowToSession(f, false, "Throttle (Canceled)")
+				sess.StatusText = "Client Canceled"
+				a.server.sessionBuf.Add(sess)
+				return
+			}
+		}
+		if tp.ShouldDrop(nil) {
+			header := make(http.Header)
+			header.Set("X-Mocked-By", "ADB-Tool-Proxy")
+			header.Set("Content-Type", "application/json; charset=utf-8")
+
+			if tp.DropMode == "timeout" {
+				bodyBytes := []byte(`{"error":"simulated gateway timeout by ADB Tool weak-network throttle"}`)
+				header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+				f.Response = &mitmproxy.Response{
+					StatusCode: http.StatusGatewayTimeout,
+					Header:     header,
+					Body:       bodyBytes,
+				}
+				sess := a.flowToSession(f, false, "Throttle (Timeout)")
+				sess.StatusText = "Throttle Timeout"
+				a.server.sessionBuf.Add(sess)
+				return
+			}
+
+			bodyBytes := []byte(`{"error":"connection dropped by ADB Tool weak-network throttle"}`)
+			header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+			f.Response = &mitmproxy.Response{
+				StatusCode: http.StatusBadGateway,
+				Header:     header,
+				Body:       bodyBytes,
+			}
+			sess := a.flowToSession(f, false, "Throttle (Drop)")
+			sess.StatusText = "Throttle Dropped"
+			a.server.sessionBuf.Add(sess)
+			return
+		}
+	}
+}
+
+// StreamRequestModifier applies global upload bandwidth throttling to large streaming uploads.
+// Buffered requests (!f.Stream) are paced in Request() to preserve exact Content-Length.
+func (a *proxyAddon) StreamRequestModifier(f *mitmproxy.Flow, in io.Reader) io.Reader {
+	if f == nil || !f.Stream {
+		return in
+	}
+	if tp, ok := a.matchThrottle(f); ok && tp.UploadKbps > 0 {
+		return newThrottledReader(in, int64(tp.UploadKbps)*1024, flowContext(f))
+	}
+	return in
+}
+
+// StreamResponseModifier applies global download bandwidth throttling to streaming responses.
+func (a *proxyAddon) StreamResponseModifier(f *mitmproxy.Flow, in io.Reader) io.Reader {
+	if f == nil || !f.Stream || f.Response == nil {
+		return in
+	}
+	if f.Response.Header.Get("X-Mocked-By") == "ADB-Tool-Proxy" {
+		return in
+	}
+	if tp, ok := a.matchThrottle(f); ok && tp.DownloadKbps > 0 {
+		return newThrottledReader(in, int64(tp.DownloadKbps)*1024, flowContext(f))
+	}
+	return in
 }
 
 // Response handles responses from upstream servers, matching Rewrite / JSON Patch / Delay rules and recording sessions.
@@ -874,6 +1005,17 @@ func (a *proxyAddon) Response(f *mitmproxy.Flow) {
 
 	sess := a.flowToSession(f, isMocked, strings.Join(matchedNames, ", "))
 	a.server.sessionBuf.Add(sess)
+
+	// Apply downstream bandwidth throttling to buffered responses by streaming Body via BodyReader.
+	if tp, ok := a.matchThrottle(f); ok && tp.DownloadKbps > 0 && len(f.Response.Body) > 0 {
+		bodyCopy := f.Response.Body
+		f.Response.Body = nil
+		f.Response.BodyReader = newThrottledReader(
+			bytes.NewReader(bodyCopy),
+			int64(tp.DownloadKbps)*1024,
+			flowContext(f),
+		)
+	}
 }
 
 // Responseheaders records CONNECT tunnel requests and streaming/SSE responses
