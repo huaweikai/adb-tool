@@ -48,6 +48,44 @@ class ProxyCaInfo {
   }
 }
 
+class SystemProxyStatus {
+  final bool supported;
+  final bool enabled;
+  final bool managedByTool;
+  final String host;
+  final int port;
+  final String serviceName;
+  final String currentProxy;
+  final String platform;
+  final bool caTrusted;
+
+  const SystemProxyStatus({
+    this.supported = false,
+    this.enabled = false,
+    this.managedByTool = false,
+    this.host = '127.0.0.1',
+    this.port = 8899,
+    this.serviceName = '',
+    this.currentProxy = '',
+    this.platform = '',
+    this.caTrusted = false,
+  });
+
+  factory SystemProxyStatus.fromJson(Map<String, dynamic> json) {
+    return SystemProxyStatus(
+      supported: json['supported'] == true,
+      enabled: json['enabled'] == true,
+      managedByTool: json['managedByTool'] == true,
+      host: json['host']?.toString() ?? '127.0.0.1',
+      port: (json['port'] as num?)?.toInt() ?? 8899,
+      serviceName: json['serviceName']?.toString() ?? '',
+      currentProxy: json['currentProxy']?.toString() ?? '',
+      platform: json['platform']?.toString() ?? '',
+      caTrusted: json['caTrusted'] == true,
+    );
+  }
+}
+
 typedef ProxyStatus = ProxyServerStatus;
 
 class ProxyServerStatus {
@@ -370,6 +408,36 @@ mixin NetworkProxyApi on ApiBase {
     final response = await dio.post('/api/proxy/ca/reset');
     throwIfNotOk(response);
     return ProxyCaInfo.fromJson(responseMap(response));
+  }
+
+  Future<SystemProxyStatus> getSystemProxyStatus() async {
+    final response = await dio.get('/api/proxy/system/status');
+    throwIfNotOk(response);
+    return SystemProxyStatus.fromJson(responseMap(response));
+  }
+
+  Future<SystemProxyStatus> enableSystemProxy() async {
+    final response = await dio.post('/api/proxy/system/enable');
+    throwIfNotOk(response);
+    return SystemProxyStatus.fromJson(responseMap(response));
+  }
+
+  Future<SystemProxyStatus> disableSystemProxy() async {
+    final response = await dio.post('/api/proxy/system/disable');
+    throwIfNotOk(response);
+    return SystemProxyStatus.fromJson(responseMap(response));
+  }
+
+  Future<SystemProxyStatus> installLocalProxyCa() async {
+    final response = await dio.post('/api/proxy/ca/install-local');
+    throwIfNotOk(response);
+    return SystemProxyStatus.fromJson(responseMap(response));
+  }
+
+  Future<SystemProxyStatus> removeLocalProxyCa() async {
+    final response = await dio.post('/api/proxy/ca/remove-local');
+    throwIfNotOk(response);
+    return SystemProxyStatus.fromJson(responseMap(response));
   }
 
   String getProxyCaDownloadUrl() {

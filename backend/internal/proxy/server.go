@@ -29,6 +29,7 @@ type Server struct {
 	caRootPath       string
 	ruleStore        *RuleStore
 	passthroughStore *PassthroughStore
+	sysProxy         *SystemProxyManager
 	sessionBuf       *SessionStore
 	port             int
 	mitmProxy  *mitmproxy.Proxy
@@ -80,12 +81,14 @@ func NewServer(cfg Config) (*Server, error) {
 
 	ruleStore := NewRuleStore(cfg.StorageDir)
 	passthroughStore := NewPassthroughStore(cfg.StorageDir)
+	sysProxy := NewSystemProxyManager(cfg.StorageDir)
 	sessionBuf := NewSessionStore(cfg.MaxHistory)
 
 	srv := &Server{
 		caRootPath:       caDir,
 		ruleStore:        ruleStore,
 		passthroughStore: passthroughStore,
+		sysProxy:         sysProxy,
 		sessionBuf:       sessionBuf,
 		port:             cfg.Port,
 	}
@@ -557,11 +560,19 @@ func (s *Server) Start(port int) error {
 	}
 }
 
-// Stop terminates the proxy listener.
+// Stop terminates the proxy listener and restores the desktop system proxy if managed by this tool.
 func (s *Server) Stop() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.stopLocked()
+	port := s.port
+	err := s.stopLocked()
+	s.mu.Unlock()
+
+	if s.sysProxy != nil && s.sysProxy.HasBackup() {
+		if dErr := s.sysProxy.Disable(port); dErr != nil {
+			s.logErr("auto-restore system proxy on stop failed", dErr)
+		}
+	}
+	return err
 }
 
 func (s *Server) stopLocked() error {

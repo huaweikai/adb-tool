@@ -57,6 +57,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   List<MockRule> _rules = [];
   List<String> _passthroughHosts = [];
   Map<String, String> _deviceProxies = {};
+  SystemProxyStatus? _sysProxyStatus;
+  bool _sysProxyBusy = false;
   Set<String> _knownAndroidSerials = {};
   int _proxyCheckGeneration = 0;
   String? _selectedIp;
@@ -94,6 +96,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       _loadPassthroughHosts();
       _loadSessions();
       _checkAllDeviceProxies();
+      _loadSystemProxyStatus();
       _loadActiveCaInfo();
     });
 
@@ -130,6 +133,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         if (mounted && _isScreenActive()) {
           _refreshStatus(silent: true);
           _checkAllDeviceProxies();
+          _loadSystemProxyStatus();
         }
       });
     }
@@ -238,6 +242,167 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       final info = await _api.getProxyCaInfo();
       if (mounted) setState(() => _activeCaInfo = info);
     } catch (_) {}
+  }
+
+  Future<void> _loadSystemProxyStatus() async {
+    try {
+      final st = await _api.getSystemProxyStatus();
+      if (mounted) setState(() => _sysProxyStatus = st);
+    } catch (_) {}
+  }
+
+  Future<void> _installLocalCa() async {
+    try {
+      final updated = await _api.installLocalProxyCa();
+      if (!mounted) return;
+      setState(() => _sysProxyStatus = updated);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('networkProxy.localCaInstalledMsg'))),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: $e'),
+          backgroundColor: AppSemanticColors.of(context).danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleSystemProxy() async {
+    if (_sysProxyBusy) return;
+    final currentlyOn = _sysProxyStatus?.enabled ?? false;
+
+    if (!currentlyOn) {
+      // Refresh latest status so we can warn accurately if another VPN/proxy is active
+      await _loadSystemProxyStatus();
+      if (!mounted) return;
+      final existingProxy = _sysProxyStatus?.currentProxy ?? '';
+      final semantic = AppSemanticColors.of(context);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: semantic.warning, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  tr('networkProxy.systemProxyConfirmTitle'),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (existingProxy.isNotEmpty) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: semantic.warning.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(
+                        color: semantic.warning.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Text(
+                      tr('networkProxy.systemProxyExistingWarning', {
+                        'proxy': existingProxy,
+                      }),
+                      style: TextStyle(
+                        fontSize: AppFontSize.subtitle,
+                        fontWeight: FontWeight.w600,
+                        color: semantic.warning,
+                      ),
+                    ),
+                  ),
+                ],
+                Text(
+                  tr('networkProxy.systemProxyConfirmDesc'),
+                  style: const TextStyle(
+                    fontSize: AppFontSize.subtitle,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('networkProxy.cancel')),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('networkProxy.systemProxyConfirmEnable')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    setState(() => _sysProxyBusy = true);
+    try {
+      if (currentlyOn) {
+        final updated = await _api.disableSystemProxy();
+        if (!mounted) return;
+        setState(() => _sysProxyStatus = updated);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 5),
+            content: Text(tr('networkProxy.systemProxyDisabledMsg')),
+          ),
+        );
+      } else {
+        // Auto-start capture server if not running yet
+        if (!(_status?.running ?? false)) {
+          final port = int.tryParse(_portCtrl.text.trim()) ?? 8899;
+          await _api.startProxy(port: port);
+          _connectWebSocket();
+          await _refreshStatus(silent: true);
+        }
+        final updated = await _api.enableSystemProxy();
+        if (!mounted) return;
+        setState(() => _sysProxyStatus = updated);
+        final target = updated.serviceName.isNotEmpty
+            ? '${updated.serviceName} · ${updated.host}:${updated.port}'
+            : '${updated.host}:${updated.port}';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: Duration(seconds: updated.caTrusted ? 3 : 6),
+            content: Text(
+              tr('networkProxy.systemProxyEnabledMsg', {'target': target}),
+            ),
+            action: updated.caTrusted
+                ? null
+                : SnackBarAction(
+                    label: tr('networkProxy.localCaNeedTrustAction'),
+                    onPressed: _installLocalCa,
+                  ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppSemanticColors.of(context).danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sysProxyBusy = false);
+    }
   }
 
   Future<void> _loadRules() async {
@@ -648,6 +813,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         }
       }
       await _refreshStatus(silent: true);
+      await _loadSystemProxyStatus();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -921,6 +1087,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             try {
               final switched = await _api.selectProxyCa(item.id);
               await reloadList();
+              await _loadSystemProxyStatus();
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -1030,6 +1197,202 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (_sysProxyStatus?.supported ?? false) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: (_sysProxyStatus!.caTrusted
+                                  ? Colors.green
+                                  : Colors.orange)
+                              .withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: (_sysProxyStatus!.caTrusted
+                                    ? Colors.green
+                                    : Colors.orange)
+                                .withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Icon(
+                              _sysProxyStatus!.caTrusted
+                                  ? Icons.verified
+                                  : Icons.desktop_windows_outlined,
+                              size: 20,
+                              color: _sysProxyStatus!.caTrusted
+                                  ? Colors.green
+                                  : Colors.orange.shade700,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        tr('networkProxy.localCaTitle'),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: (_sysProxyStatus!.caTrusted
+                                                  ? Colors.green
+                                                  : Colors.orange)
+                                              .withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          _sysProxyStatus!.caTrusted
+                                              ? tr('networkProxy.localCaTrusted')
+                                              : tr(
+                                                  'networkProxy.localCaUntrusted',
+                                                ),
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: _sysProxyStatus!.caTrusted
+                                                ? Colors.green.shade700
+                                                : Colors.orange.shade800,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    tr('networkProxy.localCaDesc'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Theme.of(ctx).hintColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (_sysProxyStatus!.caTrusted)
+                              OutlinedButton.icon(
+                                key: const ValueKey('local_ca_remove_btn'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.red.shade700,
+                                  side: BorderSide(
+                                    color: Colors.red.withValues(alpha: 0.55),
+                                  ),
+                                ),
+                                onPressed: busy
+                                    ? null
+                                    : () async {
+                                        setDialogState(() {
+                                          busy = true;
+                                          errorMsg = null;
+                                        });
+                                        try {
+                                          final updated =
+                                              await _api.removeLocalProxyCa();
+                                          if (mounted) {
+                                            setState(
+                                              () => _sysProxyStatus = updated,
+                                            );
+                                          }
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  tr(
+                                                    'networkProxy.localCaRemovedMsg',
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        } catch (e) {
+                                          errorMsg = e.toString();
+                                        } finally {
+                                          if (ctx.mounted) {
+                                            setDialogState(() => busy = false);
+                                          }
+                                        }
+                                      },
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  busy
+                                      ? tr('networkProxy.localCaRemoving')
+                                      : tr('networkProxy.localCaRemoveBtn'),
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              )
+                            else
+                              ElevatedButton.icon(
+                                key: const ValueKey('local_ca_install_btn'),
+                                onPressed: busy
+                                    ? null
+                                    : () async {
+                                        setDialogState(() {
+                                          busy = true;
+                                          errorMsg = null;
+                                        });
+                                        try {
+                                          final updated =
+                                              await _api.installLocalProxyCa();
+                                          if (mounted) {
+                                            setState(
+                                              () => _sysProxyStatus = updated,
+                                            );
+                                          }
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  tr(
+                                                    'networkProxy.localCaInstalledMsg',
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        } catch (e) {
+                                          errorMsg = e.toString();
+                                        } finally {
+                                          if (ctx.mounted) {
+                                            setDialogState(() => busy = false);
+                                          }
+                                        }
+                                      },
+                                icon: const Icon(Icons.verified_user, size: 15),
+                                label: Text(
+                                  busy
+                                      ? tr('networkProxy.localCaInstalling')
+                                      : tr('networkProxy.localCaInstallBtn'),
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Text(
                       tr('networkProxy.caManagerTitle'),
                       style: const TextStyle(
@@ -2401,6 +2764,52 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   ips: ips,
                   semantic: semantic,
                 ),
+                // Desktop System Proxy toggle (macOS / Windows browser capture)
+                if (_sysProxyStatus?.supported ?? false)
+                  Builder(
+                    builder: (_) {
+                      final sysOn = _sysProxyStatus!.enabled;
+                      final target = _sysProxyStatus!.serviceName.isNotEmpty
+                          ? '${_sysProxyStatus!.serviceName} · ${_sysProxyStatus!.host}:${_sysProxyStatus!.port}'
+                          : '${_sysProxyStatus!.host}:${_sysProxyStatus!.port}';
+                      return Tooltip(
+                        message: sysOn
+                            ? tr('networkProxy.systemProxyTooltipOn', {
+                                'target': target,
+                              })
+                            : tr('networkProxy.systemProxyTooltipOff'),
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('network_proxy_system_proxy_btn'),
+                          onPressed: _sysProxyBusy ? null : _toggleSystemProxy,
+                          style: sysOn
+                              ? OutlinedButton.styleFrom(
+                                  side: BorderSide(
+                                    color:
+                                        semantic.success.withValues(alpha: 0.7),
+                                  ),
+                                  foregroundColor: semantic.success,
+                                )
+                              : null,
+                          icon: _sysProxyBusy
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Icon(
+                                  sysOn ? Icons.public : Icons.computer,
+                                  size: 16,
+                                ),
+                          label: Text(
+                            sysOn
+                                ? tr('networkProxy.systemProxyOn')
+                                : tr('networkProxy.systemProxyBtn'),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 // Mock Rules button
                 OutlinedButton.icon(
                   onPressed: _openRulesManager,

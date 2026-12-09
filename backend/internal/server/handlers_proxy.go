@@ -465,6 +465,90 @@ func (s *Server) handleProxyCAReset(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, info)
 }
 
+func (s *Server) handleProxySystemStatus(w http.ResponseWriter, r *http.Request) {
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	writeJSON(w, s.proxyServer.GetSystemProxyStatus())
+}
+
+func (s *Server) handleProxySystemEnable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	status, err := s.proxyServer.EnableSystemProxy()
+	if err != nil {
+		Log.Add("system proxy enable error", err.Error(), err, 0)
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	Log.Add("system proxy enabled", fmt.Sprintf("service=%s addr=%s:%d", status.ServiceName, status.Host, status.Port), nil, 0)
+	writeJSON(w, status)
+}
+
+func (s *Server) handleProxySystemDisable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	status, err := s.proxyServer.DisableSystemProxy()
+	if err != nil {
+		Log.Add("system proxy disable error", err.Error(), err, 0)
+		writeAPIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	Log.Add("system proxy disabled", fmt.Sprintf("service=%s", status.ServiceName), nil, 0)
+	writeJSON(w, status)
+}
+
+func (s *Server) handleProxyCAInstallLocal(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	status, err := s.proxyServer.InstallLocalCA()
+	if err != nil {
+		Log.Add("local CA install error", err.Error(), err, 0)
+		writeAPIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	Log.Add("local CA installed", fmt.Sprintf("trusted=%v", status.CATrusted), nil, 0)
+	writeJSON(w, status)
+}
+
+func (s *Server) handleProxyCARemoveLocal(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	status, err := s.proxyServer.RemoveLocalCA()
+	if err != nil {
+		Log.Add("local CA remove error", err.Error(), err, 0)
+		writeAPIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	Log.Add("local CA removed", fmt.Sprintf("trusted=%v", status.CATrusted), nil, 0)
+	writeJSON(w, status)
+}
+
 func (s *Server) handleProxyWs(w http.ResponseWriter, r *http.Request) {
 	if s.proxyServer == nil {
 		http.Error(w, "proxy not initialized", http.StatusInternalServerError)
