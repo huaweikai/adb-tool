@@ -1,6 +1,7 @@
 import 'package:adb_tool/models/mock_rule.dart';
 import 'package:adb_tool/models/proxy_session.dart';
 import 'package:adb_tool/models/proxy_throttle.dart';
+import 'package:adb_tool/models/proxy_upstream.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:dio/dio.dart';
 
@@ -57,6 +58,7 @@ class SystemProxyStatus {
   final int port;
   final String serviceName;
   final String currentProxy;
+  final String originalProxy;
   final String platform;
   final bool caTrusted;
 
@@ -68,6 +70,7 @@ class SystemProxyStatus {
     this.port = 8899,
     this.serviceName = '',
     this.currentProxy = '',
+    this.originalProxy = '',
     this.platform = '',
     this.caTrusted = false,
   });
@@ -81,6 +84,7 @@ class SystemProxyStatus {
       port: (json['port'] as num?)?.toInt() ?? 8899,
       serviceName: json['serviceName']?.toString() ?? '',
       currentProxy: json['currentProxy']?.toString() ?? '',
+      originalProxy: json['originalProxy']?.toString() ?? '',
       platform: json['platform']?.toString() ?? '',
       caTrusted: json['caTrusted'] == true,
     );
@@ -97,6 +101,7 @@ class ProxyServerStatus {
   final int ruleCount;
   final ProxyThrottleProfile throttle;
   final ProxyThrottleStats throttleStats;
+  final ProxyUpstreamConfig upstream;
 
   const ProxyServerStatus({
     required this.running,
@@ -106,6 +111,7 @@ class ProxyServerStatus {
     required this.ruleCount,
     this.throttle = const ProxyThrottleProfile(),
     this.throttleStats = const ProxyThrottleStats(),
+    this.upstream = const ProxyUpstreamConfig(),
   });
 
   List<String> get ips => lanIps;
@@ -131,6 +137,14 @@ class ProxyServerStatus {
                 Map<String, dynamic>.from(rawStats),
               )
             : const ProxyThrottleStats());
+    final rawUpstream = json['upstream'];
+    final upstream = rawUpstream is Map<String, dynamic>
+        ? ProxyUpstreamConfig.fromJson(rawUpstream)
+        : (rawUpstream is Map
+            ? ProxyUpstreamConfig.fromJson(
+                Map<String, dynamic>.from(rawUpstream),
+              )
+            : const ProxyUpstreamConfig());
     return ProxyServerStatus(
       running: json['running'] == true,
       port: (json['port'] as num?)?.toInt() ?? 8899,
@@ -139,6 +153,7 @@ class ProxyServerStatus {
       ruleCount: (json['ruleCount'] as num?)?.toInt() ?? 0,
       throttle: throttle,
       throttleStats: throttleStats,
+      upstream: upstream,
     );
   }
 }
@@ -470,14 +485,60 @@ mixin NetworkProxyApi on ApiBase {
     return ProxyCaInfo.fromJson(responseMap(response));
   }
 
+  Future<ProxyUpstreamConfig> getProxyUpstream() async {
+    final response = await dio.get('/api/proxy/upstream');
+    throwIfNotOk(response);
+    return ProxyUpstreamConfig.fromJson(responseMap(response));
+  }
+
+  Future<ProxyUpstreamConfig> setProxyUpstream(
+    ProxyUpstreamConfig config,
+  ) async {
+    final response = await dio.put(
+      '/api/proxy/upstream',
+      data: config.toJson(),
+    );
+    throwIfNotOk(response);
+    return ProxyUpstreamConfig.fromJson(responseMap(response));
+  }
+
+  Future<List<ProxyUpstreamCandidate>> detectProxyUpstreams() async {
+    final response = await dio.get('/api/proxy/upstream/detect');
+    throwIfNotOk(response);
+    final data = responseMap(response);
+    final rawList = data['candidates'];
+    if (rawList is List) {
+      return rawList
+          .map((e) => ProxyUpstreamCandidate.fromJson(asMap(e)))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<ProxyUpstreamTestResult> testProxyUpstream(
+    ProxyUpstreamConfig config,
+  ) async {
+    final response = await dio.post(
+      '/api/proxy/upstream/test',
+      data: config.toJson(),
+    );
+    throwIfNotOk(response);
+    return ProxyUpstreamTestResult.fromJson(responseMap(response));
+  }
+
   Future<SystemProxyStatus> getSystemProxyStatus() async {
     final response = await dio.get('/api/proxy/system/status');
     throwIfNotOk(response);
     return SystemProxyStatus.fromJson(responseMap(response));
   }
 
-  Future<SystemProxyStatus> enableSystemProxy() async {
-    final response = await dio.post('/api/proxy/system/enable');
+  Future<SystemProxyStatus> enableSystemProxy({
+    bool chainUpstream = false,
+  }) async {
+    final response = await dio.post(
+      '/api/proxy/system/enable',
+      data: {'chainUpstream': chainUpstream},
+    );
     throwIfNotOk(response);
     return SystemProxyStatus.fromJson(responseMap(response));
   }

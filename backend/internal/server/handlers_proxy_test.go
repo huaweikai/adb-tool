@@ -549,3 +549,60 @@ func TestForegroundAppParsingAndRestartHandlerValidation(t *testing.T) {
 		t.Fatalf("expected 400 on iOS serial, got %d", wIOS.Code)
 	}
 }
+
+func TestProxyHandlersUpstreamCRUDDetectAndSelfLoopGuard(t *testing.T) {
+	s := newTestProxyServer(t)
+
+	// 1. GET default upstream
+	wGet := httptest.NewRecorder()
+	s.handleProxyUpstream(wGet, httptest.NewRequest(http.MethodGet, "/api/proxy/upstream", nil))
+	if wGet.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET upstream, got %d", wGet.Code)
+	}
+
+	// 2. PUT self-loop port (9988 matches newTestProxyServer port) -> 400
+	wLoop := httptest.NewRecorder()
+	s.handleProxyUpstream(wLoop, httptest.NewRequest(
+		http.MethodPut,
+		"/api/proxy/upstream",
+		strings.NewReader(`{"enabled":true,"scheme":"http","host":"127.0.0.1","port":9988}`),
+	))
+	if wLoop.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on self-loop upstream port, got %d (%s)", wLoop.Code, wLoop.Body.String())
+	}
+
+	// 3. PUT valid upstream -> 200 and reflected in GET /api/proxy/status
+	wSet := httptest.NewRecorder()
+	s.handleProxyUpstream(wSet, httptest.NewRequest(
+		http.MethodPut,
+		"/api/proxy/upstream",
+		strings.NewReader(`{"enabled":true,"scheme":"http","host":"127.0.0.1","port":7890,"bypassLocal":true}`),
+	))
+	if wSet.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT valid upstream, got %d (%s)", wSet.Code, wSet.Body.String())
+	}
+
+	wStatus := httptest.NewRecorder()
+	s.handleProxyStatus(wStatus, httptest.NewRequest(http.MethodGet, "/api/proxy/status", nil))
+	if wStatus.Code != http.StatusOK || !strings.Contains(wStatus.Body.String(), `"port":7890`) {
+		t.Fatalf("expected /api/proxy/status to include upstream config, got %d %s", wStatus.Code, wStatus.Body.String())
+	}
+
+	// 4. GET /api/proxy/upstream/detect returns candidates array
+	wDetect := httptest.NewRecorder()
+	s.handleProxyUpstreamDetect(wDetect, httptest.NewRequest(http.MethodGet, "/api/proxy/upstream/detect", nil))
+	if wDetect.Code != http.StatusOK || !strings.Contains(wDetect.Body.String(), `"candidates"`) {
+		t.Fatalf("expected 200 with candidates on detect, got %d %s", wDetect.Code, wDetect.Body.String())
+	}
+
+	// 5. POST /api/proxy/upstream/test rejects self-loop with reachable=false
+	wTest := httptest.NewRecorder()
+	s.handleProxyUpstreamTest(wTest, httptest.NewRequest(
+		http.MethodPost,
+		"/api/proxy/upstream/test",
+		strings.NewReader(`{"enabled":true,"scheme":"http","host":"127.0.0.1","port":9988}`),
+	))
+	if wTest.Code != http.StatusOK || !strings.Contains(wTest.Body.String(), `"reachable":false`) {
+		t.Fatalf("expected 200 with reachable=false on self-loop test, got %d %s", wTest.Code, wTest.Body.String())
+	}
+}

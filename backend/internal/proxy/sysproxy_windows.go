@@ -3,6 +3,7 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -96,7 +97,64 @@ func (m *SystemProxyManager) Status(expectedPort int, ca *CA) SystemProxyStatus 
 		h, p := parseWinProxyHostPort(cur.WinProxyServer)
 		status.Enabled = isLocalProxyMatch(h, p, expectedPort)
 	}
+	if backup != nil {
+		status.OriginalProxy = extractSnapshotUpstreams(backup, expectedPort, "system_proxy_backup").formatAddress()
+	} else {
+		status.OriginalProxy = extractSnapshotUpstreams(&cur, expectedPort, "system_proxy").formatAddress()
+	}
 	return status
+}
+
+func (m *SystemProxyManager) DetectOriginalProxies(expectedPort int) (extractedSystemUpstreams, []string) {
+	m.mu.Lock()
+	backup := m.loadBackupLocked()
+	m.mu.Unlock()
+
+	if backup != nil {
+		var bypass []string
+		if backup.WinProxyOverride != "" {
+			bypass = strings.Split(backup.WinProxyOverride, ";")
+		}
+		return extractSnapshotUpstreams(backup, expectedPort, "system_proxy_backup"), bypass
+	}
+	cur, err := readWindowsProxyState()
+	if err != nil {
+		return extractedSystemUpstreams{}, nil
+	}
+	var bypass []string
+	if cur.WinProxyOverride != "" {
+		bypass = strings.Split(cur.WinProxyOverride, ";")
+	}
+	return extractSnapshotUpstreams(&cur, expectedPort, "system_proxy"), bypass
+}
+
+func restoreWindowsSnapshot(k registry.Key, snap *sysProxySnapshot, expectedPort int) error {
+	if snap == nil {
+		return nil
+	}
+	var restoreErrs []error
+	h, p := parseWinProxyHostPort(snap.WinProxyServer)
+	if snap.WinProxyEnable != 0 && snap.WinProxyServer != "" && !isLocalProxyMatch(h, p, expectedPort) {
+		if err := k.SetDWordValue("ProxyEnable", snap.WinProxyEnable); err != nil {
+			restoreErrs = append(restoreErrs, fmt.Errorf("restore ProxyEnable: %w", err))
+		}
+		if err := k.SetStringValue("ProxyServer", snap.WinProxyServer); err != nil {
+			restoreErrs = append(restoreErrs, fmt.Errorf("restore ProxyServer: %w", err))
+		}
+	} else {
+		if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
+			restoreErrs = append(restoreErrs, fmt.Errorf("disable ProxyEnable: %w", err))
+		}
+	}
+	if snap.WinProxyOverride != "" {
+		if err := k.SetStringValue("ProxyOverride", snap.WinProxyOverride); err != nil {
+			restoreErrs = append(restoreErrs, fmt.Errorf("restore ProxyOverride: %w", err))
+		}
+	}
+	if len(restoreErrs) > 0 {
+		return fmt.Errorf("restore Windows system proxy failed: %w", errors.Join(restoreErrs...))
+	}
+	return nil
 }
 
 func (m *SystemProxyManager) Enable(host string, port int) error {
@@ -107,15 +165,40 @@ func (m *SystemProxyManager) Enable(host string, port int) error {
 	if err != nil {
 		return fmt.Errorf("read Windows proxy registry: %w", err)
 	}
+	createdBackup := false
 	if m.loadBackupLocked() == nil {
-		m.saveBackupLocked(&cur)
+		if err := m.saveBackupLocked(&cur); err != nil {
+			return err
+		}
+		createdBackup = true
 	}
 
 	k, err := registry.OpenKey(registry.CURRENT_USER, winInternetSettingsPath, registry.SET_VALUE)
 	if err != nil {
+		if createdBackup {
+			m.clearBackupLocked()
+		}
 		return fmt.Errorf("open Windows proxy registry for write: %w", err)
 	}
 	defer k.Close()
+
+	modified := false
+	rollback := func(enableErr error) error {
+		if !modified {
+			if createdBackup {
+				m.clearBackupLocked()
+			}
+			return enableErr
+		}
+		if rbErr := restoreWindowsSnapshot(k, &cur, port); rbErr != nil {
+			return fmt.Errorf("%w (rollback failed, backup retained for retry: %v)", enableErr, rbErr)
+		}
+		notifyWindowsProxyChange()
+		if createdBackup {
+			m.clearBackupLocked()
+		}
+		return enableErr
+	}
 
 	var existingBypass []string
 	if cur.WinProxyOverride != "" {
@@ -124,12 +207,15 @@ func (m *SystemProxyManager) Enable(host string, port int) error {
 	mergedBypass := strings.Join(mergeBypassDomains(existingBypass, winRequiredBypass), ";")
 
 	if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
-		return err
+		return rollback(err)
 	}
+	modified = true
 	if err := k.SetStringValue("ProxyServer", fmt.Sprintf("%s:%d", host, port)); err != nil {
-		return err
+		return rollback(err)
 	}
-	_ = k.SetStringValue("ProxyOverride", mergedBypass)
+	if err := k.SetStringValue("ProxyOverride", mergedBypass); err != nil {
+		return rollback(err)
+	}
 	notifyWindowsProxyChange()
 	return nil
 }
@@ -146,15 +232,8 @@ func (m *SystemProxyManager) Disable(expectedPort int) error {
 	defer k.Close()
 
 	if backup != nil {
-		h, p := parseWinProxyHostPort(backup.WinProxyServer)
-		if backup.WinProxyEnable != 0 && backup.WinProxyServer != "" && !isLocalProxyMatch(h, p, expectedPort) {
-			_ = k.SetDWordValue("ProxyEnable", backup.WinProxyEnable)
-			_ = k.SetStringValue("ProxyServer", backup.WinProxyServer)
-		} else {
-			_ = k.SetDWordValue("ProxyEnable", 0)
-		}
-		if backup.WinProxyOverride != "" {
-			_ = k.SetStringValue("ProxyOverride", backup.WinProxyOverride)
+		if err := restoreWindowsSnapshot(k, backup, expectedPort); err != nil {
+			return err
 		}
 		m.clearBackupLocked()
 		notifyWindowsProxyChange()

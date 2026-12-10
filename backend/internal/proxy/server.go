@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
@@ -32,16 +33,19 @@ type Server struct {
 	ruleStore        *RuleStore
 	passthroughStore *PassthroughStore
 	throttleStore    *ThrottleStore
+	upstreamStore    *UpstreamStore
+	upstreamBridge   *UpstreamBridge
+	upstreamRootCAs  *x509.CertPool // optional root CA pool for HTTPS upstream proxies (nil = system roots; used in tests)
 	sysProxy         *SystemProxyManager
 	relayMgr         *DeviceRelayManager
 	sessionBuf       *SessionStore
-	port             int
-	mitmProxy  *mitmproxy.Proxy
-	ca         *CA
-	running    int32
-	errLogger  func(msg string, err error)
-	errLogMu   sync.RWMutex
-	mu         sync.Mutex
+	port             int32
+	mitmProxy        *mitmproxy.Proxy
+	ca               *CA
+	running          int32
+	errLogger        func(msg string, err error)
+	errLogMu         sync.RWMutex
+	mu               sync.Mutex
 }
 
 // SetErrorLogger configures an optional callback for runtime proxy errors.
@@ -86,19 +90,27 @@ func NewServer(cfg Config) (*Server, error) {
 	ruleStore := NewRuleStore(cfg.StorageDir)
 	passthroughStore := NewPassthroughStore(cfg.StorageDir)
 	throttleStore := NewThrottleStore(cfg.StorageDir)
+	upstreamStore := NewUpstreamStore(cfg.StorageDir)
 	sysProxy := NewSystemProxyManager(cfg.StorageDir)
 	relayMgr := NewDeviceRelayManager()
 	sessionBuf := NewSessionStore(cfg.MaxHistory)
+
+	// Clear any stale auto-chained upstream left behind if the previous process
+	// exited without an active system proxy backup.
+	if upstreamStore.Get().AutoChained && !sysProxy.HasBackup() {
+		_, _ = upstreamStore.RevertAutoChain()
+	}
 
 	srv := &Server{
 		caRootPath:       caDir,
 		ruleStore:        ruleStore,
 		passthroughStore: passthroughStore,
 		throttleStore:    throttleStore,
+		upstreamStore:    upstreamStore,
 		sysProxy:         sysProxy,
 		relayMgr:         relayMgr,
 		sessionBuf:       sessionBuf,
-		port:             cfg.Port,
+		port:             int32(cfg.Port),
 	}
 	srv.initCAStore()
 	return srv, nil
@@ -260,7 +272,7 @@ func (s *Server) ImportCustomCA(name string, certPEM, keyPEM []byte) (*CAInfo, e
 
 	s.mu.Lock()
 	wasRunning := atomic.LoadInt32(&s.running) == 1
-	activePort := s.port
+	activePort := int(atomic.LoadInt32(&s.port))
 	if wasRunning {
 		_ = s.stopLocked()
 	}
@@ -348,7 +360,7 @@ func (s *Server) SelectCA(id string) (*CAInfo, error) {
 	}
 
 	wasRunning := atomic.LoadInt32(&s.running) == 1
-	activePort := s.port
+	activePort := int(atomic.LoadInt32(&s.port))
 	if wasRunning {
 		_ = s.stopLocked()
 	}
@@ -432,7 +444,7 @@ func (s *Server) DeleteCA(id string) error {
 
 	wasActive := reg.ActiveID == id
 	wasRunning := atomic.LoadInt32(&s.running) == 1
-	activePort := s.port
+	activePort := int(atomic.LoadInt32(&s.port))
 	if wasActive && wasRunning {
 		_ = s.stopLocked()
 	}
@@ -480,6 +492,36 @@ func (s *Server) Throttle() *ThrottleStore {
 	return s.throttleStore
 }
 
+// Upstream returns the external upstream proxy configuration store.
+func (s *Server) Upstream() *UpstreamStore {
+	return s.upstreamStore
+}
+
+// SetUpstream validates and updates the live upstream proxy configuration (hot-applied without restart).
+func (s *Server) SetUpstream(cfg UpstreamConfig) (UpstreamConfig, error) {
+	if s.upstreamStore == nil {
+		return defaultUpstreamConfig(), fmt.Errorf("upstream store not initialized")
+	}
+	return s.upstreamStore.Set(cfg, s.Port(), GetLocalIPs())
+}
+
+// DetectUpstreamCandidates probes OS system proxy (or backup), env vars, and common local proxy ports.
+func (s *Server) DetectUpstreamCandidates(ctx context.Context) []UpstreamCandidate {
+	port := s.Port()
+	var sysCands []UpstreamCandidate
+	if s.sysProxy != nil {
+		orig, _ := s.sysProxy.DetectOriginalProxies(port)
+		sysCands = orig.Candidates
+	}
+	return DetectUpstreamCandidates(ctx, port, GetLocalIPs(), sysCands, true)
+}
+
+// TestUpstream validates and checks reachability (including TLS verification for https://)
+// of the given upstream proxy config.
+func (s *Server) TestUpstream(ctx context.Context, cfg UpstreamConfig) UpstreamTestResult {
+	return testUpstreamConnectivityWithRoots(ctx, cfg, s.Port(), GetLocalIPs(), s.upstreamRootCAs)
+}
+
 // Sessions returns the SessionStore instance.
 func (s *Server) Sessions() *SessionStore {
 	return s.sessionBuf
@@ -492,7 +534,7 @@ func (s *Server) IsRunning() bool {
 
 // Port returns the active listening port.
 func (s *Server) Port() int {
-	return s.port
+	return int(atomic.LoadInt32(&s.port))
 }
 
 const proxyStreamLargeBodiesBytes int64 = 1024 * 1024 * 5
@@ -503,7 +545,7 @@ func (s *Server) Start(port int) error {
 	defer s.mu.Unlock()
 
 	if atomic.LoadInt32(&s.running) == 1 {
-		if s.port == port {
+		if int(atomic.LoadInt32(&s.port)) == port {
 			return nil
 		}
 		_ = s.stopLocked()
@@ -518,7 +560,7 @@ func (s *Server) Start(port int) error {
 
 	opts := &mitmproxy.Options{
 		Addr:              addr,
-		SslInsecure:       true,
+		SslInsecure:       true, // Target-site MITM only; HTTPS upstream proxy TLS is verified strictly by upstreamBridge.
 		CaRootPath:        s.activeCADirLocked(),
 		StreamLargeBodies: proxyStreamLargeBodiesBytes,
 	}
@@ -528,8 +570,10 @@ func (s *Server) Start(port int) error {
 		return fmt.Errorf("create mitm proxy: %w", err)
 	}
 
+	bridge := newUpstreamBridge(s.upstreamRootCAs)
 	addon := &proxyAddon{server: s}
 	p.AddAddon(addon)
+	p.SetUpstreamProxy(s.upstreamStore.ProxyFuncWithBridge(s.Port, GetLocalIPs, bridge))
 	p.SetShouldInterceptRule(func(req *http.Request) bool {
 		if req == nil || s.passthroughStore == nil {
 			return true
@@ -544,7 +588,8 @@ func (s *Server) Start(port int) error {
 	cert := p.GetCertificate()
 	s.ca = NewCAFromCert(&cert)
 	s.mitmProxy = p
-	s.port = port
+	s.upstreamBridge = bridge
+	atomic.StoreInt32(&s.port, int32(port))
 	if s.relayMgr != nil {
 		s.relayMgr.UpdateTargetPort(port)
 	}
@@ -564,6 +609,10 @@ func (s *Server) Start(port int) error {
 		if s.mitmProxy == p {
 			atomic.StoreInt32(&s.running, 0)
 			s.mitmProxy = nil
+			if s.upstreamBridge == bridge {
+				_ = bridge.Close()
+				s.upstreamBridge = nil
+			}
 		}
 		s.mu.Unlock()
 	}()
@@ -572,6 +621,10 @@ func (s *Server) Start(port int) error {
 	case err := <-startErrCh:
 		atomic.StoreInt32(&s.running, 0)
 		s.mitmProxy = nil
+		if s.upstreamBridge == bridge {
+			_ = bridge.Close()
+			s.upstreamBridge = nil
+		}
 		return fmt.Errorf("start mitm proxy on :%d: %w", port, err)
 	case <-time.After(80 * time.Millisecond):
 		return nil
@@ -581,13 +634,20 @@ func (s *Server) Start(port int) error {
 // Stop terminates the proxy listener and restores the desktop system proxy if managed by this tool.
 func (s *Server) Stop() error {
 	s.mu.Lock()
-	port := s.port
+	port := int(atomic.LoadInt32(&s.port))
 	err := s.stopLocked()
 	s.mu.Unlock()
 
+	var sysDisableErr error
 	if s.sysProxy != nil && s.sysProxy.HasBackup() {
 		if dErr := s.sysProxy.Disable(port); dErr != nil {
+			sysDisableErr = dErr
 			s.logErr("auto-restore system proxy on stop failed", dErr)
+		}
+	}
+	if sysDisableErr == nil && s.upstreamStore != nil {
+		if _, rErr := s.upstreamStore.RevertAutoChain(); rErr != nil {
+			s.logErr("revert auto-chained upstream on stop failed", rErr)
 		}
 	}
 	return err
@@ -623,6 +683,10 @@ func (s *Server) ReleaseDeviceRelay(serial string) {
 }
 
 func (s *Server) stopLocked() error {
+	if s.upstreamBridge != nil {
+		_ = s.upstreamBridge.Close()
+		s.upstreamBridge = nil
+	}
 	if atomic.LoadInt32(&s.running) == 0 || s.mitmProxy == nil {
 		return nil
 	}
@@ -722,6 +786,12 @@ func (a *proxyAddon) Requestheaders(f *mitmproxy.Flow) {
 		if a.applyRequestBlockingRule(f) {
 			return
 		}
+	}
+	// When upstream proxy chaining is active (or has been toggled live), use go-mitmproxy's
+	// pooled upstream client so switching between direct and upstream proxy takes effect
+	// immediately instead of reusing a previously pinned ServerConn.
+	if a.server != nil && a.server.upstreamStore != nil && a.server.upstreamStore.ShouldUseSeparateClient() {
+		f.UseSeparateClient = true
 	}
 	// When global weak-network throttling is active, use go-mitmproxy's pooled
 	// upstream client so upstream idle timeouts or transient disconnects during

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -87,6 +88,7 @@ func (s *Server) handleProxyStatus(w http.ResponseWriter, r *http.Request) {
 		"passthroughCount": len(s.proxyServer.Passthrough().GetAll()),
 		"throttle":         s.proxyServer.Throttle().Get(),
 		"throttleStats":    s.proxyServer.Throttle().Stats(),
+		"upstream":         s.proxyServer.Upstream().Get(),
 	})
 }
 
@@ -506,6 +508,80 @@ func (s *Server) handleProxySystemStatus(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, s.proxyServer.GetSystemProxyStatus())
 }
 
+func (s *Server) handleProxyUpstream(w http.ResponseWriter, r *http.Request) {
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, s.proxyServer.Upstream().Get())
+	case http.MethodPost, http.MethodPut:
+		defer r.Body.Close()
+		var cfg proxy.UpstreamConfig
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			writeAPIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		saved, err := s.proxyServer.SetUpstream(cfg)
+		if err != nil {
+			statusCode := http.StatusInternalServerError
+			if errors.Is(err, proxy.ErrInvalidUpstreamConfig) {
+				statusCode = http.StatusBadRequest
+			}
+			writeAPIError(w, statusCode, err.Error())
+			return
+		}
+		Log.Add(
+			"proxy upstream updated",
+			fmt.Sprintf("enabled=%v addr=%s bypassLocal=%v", saved.Enabled, saved.Address(), saved.BypassLocal),
+			nil,
+			0,
+		)
+		writeJSON(w, saved)
+	default:
+		writeAPIError(w, http.StatusMethodNotAllowed, "GET, POST or PUT required")
+	}
+}
+
+func (s *Server) handleProxyUpstreamDetect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeAPIError(w, http.StatusMethodNotAllowed, "GET required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	candidates := s.proxyServer.DetectUpstreamCandidates(r.Context())
+	if candidates == nil {
+		candidates = []proxy.UpstreamCandidate{}
+	}
+	writeJSON(w, map[string]interface{}{
+		"candidates": candidates,
+		"current":    s.proxyServer.Upstream().Get(),
+	})
+}
+
+func (s *Server) handleProxyUpstreamTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
+		return
+	}
+	defer r.Body.Close()
+	var cfg proxy.UpstreamConfig
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res := s.proxyServer.TestUpstream(r.Context(), cfg)
+	writeJSON(w, res)
+}
+
 func (s *Server) handleProxySystemEnable(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
@@ -515,13 +591,24 @@ func (s *Server) handleProxySystemEnable(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusInternalServerError, "proxy engine not initialized")
 		return
 	}
-	status, err := s.proxyServer.EnableSystemProxy()
+	defer r.Body.Close()
+	var req struct {
+		ChainUpstream bool `json:"chainUpstream"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	status, err := s.proxyServer.EnableSystemProxyWithOptions(req.ChainUpstream)
 	if err != nil {
 		Log.Add("system proxy enable error", err.Error(), err, 0)
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	Log.Add("system proxy enabled", fmt.Sprintf("service=%s addr=%s:%d", status.ServiceName, status.Host, status.Port), nil, 0)
+	Log.Add(
+		"system proxy enabled",
+		fmt.Sprintf("service=%s addr=%s:%d chainUpstream=%v", status.ServiceName, status.Host, status.Port, req.ChainUpstream),
+		nil,
+		0,
+	)
 	writeJSON(w, status)
 }
 

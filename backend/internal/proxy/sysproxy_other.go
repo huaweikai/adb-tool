@@ -24,6 +24,10 @@ func (m *SystemProxyManager) Disable(expectedPort int) error {
 	return nil
 }
 
+func (m *SystemProxyManager) DetectOriginalProxies(expectedPort int) (extractedSystemUpstreams, []string) {
+	return extractedSystemUpstreams{}, nil
+}
+
 func installLocalCACertFile(certPath string) error {
 	return errors.New("automatic local CA installation is only supported on macOS and Windows")
 }

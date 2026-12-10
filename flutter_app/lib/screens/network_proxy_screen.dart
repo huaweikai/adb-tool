@@ -15,6 +15,7 @@ import '../i18n.dart';
 import '../models/mock_rule.dart';
 import '../models/proxy_session.dart';
 import '../models/proxy_throttle.dart';
+import '../models/proxy_upstream.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../utils/jwt_utils.dart';
@@ -25,6 +26,7 @@ import '../widgets/json_body_viewer.dart';
 import '../widgets/mock_rule_edit_dialog.dart';
 import '../widgets/page_header_bar.dart';
 import '../widgets/proxy_throttle_dialog.dart';
+import '../widgets/proxy_upstream_dialog.dart';
 import '../widgets/qr_code_view.dart';
 import '../widgets/request_replay_dialog.dart';
 
@@ -67,8 +69,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   List<String> _passthroughHosts = [];
   ProxyThrottleProfile _throttle = const ProxyThrottleProfile();
   ProxyThrottleStats _throttleStats = const ProxyThrottleStats();
+  ProxyUpstreamConfig _upstream = const ProxyUpstreamConfig();
   List<CustomThrottlePreset> _customThrottlePresets = [];
   bool _throttleBusy = false;
+  bool _upstreamBusy = false;
   bool _restartingForegroundApp = false;
   Timer? _flashDropTimer;
   Timer? _flashDropRetryTimer;
@@ -272,6 +276,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         if (!_throttleBusy) {
           _throttle = status.throttle;
           _throttleStats = status.throttleStats;
+        }
+        if (!_upstreamBusy) {
+          _upstream = status.upstream;
         }
         if (status.ips.isNotEmpty) {
           if (_selectedIp == null || !status.ips.contains(_selectedIp)) {
@@ -673,22 +680,75 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     }
   }
 
-  Future<void> _toggleSystemProxy() async {
-    if (_sysProxyBusy) return;
-    final currentlyOn = _sysProxyStatus?.enabled ?? false;
+  Future<void> _openUpstreamDialog() async {
+    if (_upstreamBusy) return;
+    final selfPort = _status?.running == true
+        ? (_status?.port ?? 8899)
+        : (int.tryParse(_portCtrl.text.trim()) ?? 8899);
+    final result = await showProxyUpstreamDialog(
+      context,
+      initialConfig: _upstream,
+      onDetect: () => _api.detectProxyUpstreams(),
+      onTest: (cfg) => _api.testProxyUpstream(cfg),
+      selfProxyPort: selfPort,
+    );
+    if (result == null || !mounted) return;
+    await _saveUpstreamConfig(result);
+  }
 
-    if (!currentlyOn) {
-      // Refresh latest status so we can warn accurately if another VPN/proxy is active
-      await _loadSystemProxyStatus();
-      if (!mounted) return;
-      final existingProxy = _sysProxyStatus?.currentProxy ?? '';
-      final semantic = AppSemanticColors.of(context);
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
+  Future<bool> _saveUpstreamConfig(ProxyUpstreamConfig config) async {
+    setState(() => _upstreamBusy = true);
+    try {
+      final saved = await _api.setProxyUpstream(config);
+      if (!mounted) return false;
+      setState(() => _upstream = saved);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved.enabled
+                ? tr('networkProxy.upstreamSavedOn', {
+                    'addr': saved.displayAddress,
+                  })
+                : tr('networkProxy.upstreamSavedOff'),
+          ),
+        ),
+      );
+      return true;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppSemanticColors.of(context).danger,
+          ),
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _upstreamBusy = false);
+    }
+  }
+
+  bool get _hasPendingSystemProxyRecovery {
+    final status = _sysProxyStatus;
+    if (status == null || status.enabled) return false;
+    return status.managedByTool || _upstream.autoChained;
+  }
+
+  Future<bool?> _confirmSystemProxyEnable(String existingProxy) async {
+    final semantic = AppSemanticColors.of(context);
+    bool shouldChain = existingProxy.isNotEmpty;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
           title: Row(
             children: [
-              Icon(Icons.warning_amber_rounded, color: semantic.warning, size: 22),
+              Icon(
+                Icons.warning_amber_rounded,
+                color: semantic.warning,
+                size: 22,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -699,7 +759,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             ],
           ),
           content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
+            constraints: const BoxConstraints(maxWidth: 480),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -716,15 +776,55 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         color: semantic.warning.withValues(alpha: 0.4),
                       ),
                     ),
-                    child: Text(
-                      tr('networkProxy.systemProxyExistingWarning', {
-                        'proxy': existingProxy,
-                      }),
-                      style: TextStyle(
-                        fontSize: AppFontSize.subtitle,
-                        fontWeight: FontWeight.w600,
-                        color: semantic.warning,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tr('networkProxy.systemProxyExistingWarning', {
+                            'proxy': existingProxy,
+                          }),
+                          style: TextStyle(
+                            fontSize: AppFontSize.subtitle,
+                            fontWeight: FontWeight.w600,
+                            color: semantic.warning,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Material(
+                          type: MaterialType.transparency,
+                          child: CheckboxListTile(
+                            key: const ValueKey(
+                              'system_proxy_chain_upstream_checkbox',
+                            ),
+                            value: shouldChain,
+                            onChanged: (v) => setDialogState(
+                              () => shouldChain = v ?? false,
+                            ),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(
+                              tr(
+                                'networkProxy.systemProxyChainUpstreamOption',
+                                {'proxy': existingProxy},
+                              ),
+                              style: const TextStyle(
+                                fontSize: AppFontSize.subtitle,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: Text(
+                              tr('networkProxy.systemProxyChainUpstreamHint'),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Theme.of(ctx)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -744,21 +844,41 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               child: Text(tr('networkProxy.cancel')),
             ),
             ElevatedButton(
+              key: const ValueKey('system_proxy_confirm_enable_btn'),
               onPressed: () => Navigator.pop(ctx, true),
               child: Text(tr('networkProxy.systemProxyConfirmEnable')),
             ),
           ],
         ),
-      );
-      if (confirmed != true || !mounted) return;
-    }
+      ),
+    );
+    if (confirmed != true) return null;
+    return existingProxy.isNotEmpty && shouldChain;
+  }
 
+  Future<void> _toggleSystemProxy() async {
+    if (_sysProxyBusy) return;
     setState(() => _sysProxyBusy = true);
     try {
-      if (currentlyOn) {
+      final (systemProxyStatus, proxyStatus) = await (
+        _api.getSystemProxyStatus(),
+        _api.getProxyStatus(),
+      ).wait;
+      if (!mounted) return;
+      setState(() {
+        _sysProxyStatus = systemProxyStatus;
+        if (!_upstreamBusy) _upstream = proxyStatus.upstream;
+      });
+
+      final shouldDisableOrRecover = systemProxyStatus.enabled ||
+          systemProxyStatus.managedByTool ||
+          proxyStatus.upstream.autoChained;
+      if (shouldDisableOrRecover) {
         final updated = await _api.disableSystemProxy();
         if (!mounted) return;
         setState(() => _sysProxyStatus = updated);
+        await _refreshStatus(silent: true);
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             duration: const Duration(seconds: 5),
@@ -766,24 +886,46 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           ),
         );
       } else {
+        final existingProxy = systemProxyStatus.originalProxy.isNotEmpty
+            ? systemProxyStatus.originalProxy
+            : systemProxyStatus.currentProxy;
+        setState(() => _sysProxyBusy = false);
+        final chainUpstream = await _confirmSystemProxyEnable(existingProxy);
+        if (chainUpstream == null || !mounted) return;
+        setState(() => _sysProxyBusy = true);
+
         // Auto-start capture server if not running yet
-        if (!(_status?.running ?? false)) {
+        if (!proxyStatus.running) {
           final port = int.tryParse(_portCtrl.text.trim()) ?? 8899;
           await _api.startProxy(port: port);
           _connectWebSocket();
           await _refreshStatus(silent: true);
         }
-        final updated = await _api.enableSystemProxy();
+        final updated = await _api.enableSystemProxy(
+          chainUpstream: chainUpstream,
+        );
         if (!mounted) return;
         setState(() => _sysProxyStatus = updated);
+        await _refreshStatus(silent: true);
+        if (!mounted) return;
         final target = updated.serviceName.isNotEmpty
             ? '${updated.serviceName} · ${updated.host}:${updated.port}'
             : '${updated.host}:${updated.port}';
+        final chainedAddr = _upstream.enabled && _upstream.displayAddress.isNotEmpty
+            ? _upstream.displayAddress
+            : existingProxy;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            duration: Duration(seconds: updated.caTrusted ? 3 : 6),
+            duration: Duration(seconds: updated.caTrusted ? 4 : 6),
             content: Text(
-              tr('networkProxy.systemProxyEnabledMsg', {'target': target}),
+              chainUpstream && chainedAddr.isNotEmpty
+                  ? tr('networkProxy.systemProxyEnabledChainedMsg', {
+                      'target': target,
+                      'upstream': chainedAddr,
+                    })
+                  : tr('networkProxy.systemProxyEnabledMsg', {
+                      'target': target,
+                    }),
             ),
             action: updated.caTrusted
                 ? null
@@ -3681,6 +3823,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   Builder(
                     builder: (_) {
                       final sysOn = _sysProxyStatus!.enabled;
+                      final needsRecovery = _hasPendingSystemProxyRecovery;
                       final target = _sysProxyStatus!.serviceName.isNotEmpty
                           ? '${_sysProxyStatus!.serviceName} · ${_sysProxyStatus!.host}:${_sysProxyStatus!.port}'
                           : '${_sysProxyStatus!.host}:${_sysProxyStatus!.port}';
@@ -3689,14 +3832,20 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                             ? tr('networkProxy.systemProxyTooltipOn', {
                                 'target': target,
                               })
-                            : tr('networkProxy.systemProxyTooltipOff'),
+                            : (needsRecovery
+                                ? tr(
+                                    'networkProxy.systemProxyRetryRestoreTooltip',
+                                  )
+                                : tr('networkProxy.systemProxyTooltipOff')),
                         child: OutlinedButton.icon(
                           key: const ValueKey('network_proxy_system_proxy_btn'),
                           onPressed: _sysProxyBusy ? null : _toggleSystemProxy,
                           style: _compactHeaderOutlinedStyle(
                             context,
-                            accentColor: semantic.success,
-                            active: sysOn,
+                            accentColor: needsRecovery
+                                ? semantic.warning
+                                : semantic.success,
+                            active: sysOn || needsRecovery,
                           ),
                           icon: _sysProxyBusy
                               ? const SizedBox(
@@ -3707,13 +3856,21 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                   ),
                                 )
                               : Icon(
-                                  sysOn ? Icons.public : Icons.computer,
+                                  sysOn
+                                      ? Icons.public
+                                      : (needsRecovery
+                                          ? Icons.restore
+                                          : Icons.computer),
                                   size: 15,
                                 ),
                           label: Text(
                             sysOn
                                 ? tr('networkProxy.systemProxyOn')
-                                : tr('networkProxy.systemProxyBtn'),
+                                : (needsRecovery
+                                    ? tr(
+                                        'networkProxy.systemProxyRetryRestoreBtn',
+                                      )
+                                    : tr('networkProxy.systemProxyBtn')),
                           ),
                         ),
                       );
@@ -3863,6 +4020,29 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              // Upstream Proxy button (VPN / external proxy chaining)
+              Builder(
+                builder: (_) {
+                  final upOn = _upstream.enabled && _upstream.isConfigured;
+                  return OutlinedButton.icon(
+                    key: const ValueKey('network_proxy_upstream_btn'),
+                    onPressed: _upstreamBusy ? null : _openUpstreamDialog,
+                    style: _compactHeaderOutlinedStyle(
+                      context,
+                      accentColor: semantic.info,
+                      active: upOn,
+                    ),
+                    icon: const Icon(Icons.alt_route_rounded, size: 15),
+                    label: Text(
+                      upOn
+                          ? tr('networkProxy.upstreamBtnActive', {
+                              'addr': _upstream.compactLabel,
+                            })
+                          : tr('networkProxy.upstreamBtn'),
+                    ),
+                  );
+                },
+              ),
               // Mock Rules button
               Builder(
                 builder: (_) {

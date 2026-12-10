@@ -53,6 +53,8 @@ class DropOverlayView: NSView {
 }
 
 class MainFlutterWindow: NSWindow {
+    private var voiceOverObservation: NSKeyValueObservation?
+
     override func awakeFromNib() {
         let flutterViewController = FlutterViewController()
         self.contentViewController = flutterViewController
@@ -101,6 +103,28 @@ class MainFlutterWindow: NSWindow {
                 }
             default:
                 result(FlutterMethodNotImplemented)
+            }
+        }
+
+        let accessibilityChannel = FlutterMethodChannel(
+            name: "mac_accessibility",
+            binaryMessenger: flutterViewController.engine.binaryMessenger
+        )
+        accessibilityChannel.setMethodCallHandler { call, result in
+            switch call.method {
+            case "isVoiceOverEnabled":
+                result(NSWorkspace.shared.isVoiceOverEnabled)
+            default:
+                result(FlutterMethodNotImplemented)
+            }
+        }
+        voiceOverObservation = NSWorkspace.shared.observe(
+            \.isVoiceOverEnabled,
+            options: [.new]
+        ) { _, _ in
+            let enabled = NSWorkspace.shared.isVoiceOverEnabled
+            DispatchQueue.main.async {
+                accessibilityChannel.invokeMethod("voiceOverChanged", arguments: enabled)
             }
         }
 

@@ -3,16 +3,23 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-var darwinRequiredBypass = []string{"localhost", "127.0.0.1", "::1", "*.local"}
+var (
+	darwinRequiredBypass = []string{"localhost", "127.0.0.1", "::1", "*.local"}
+	runDarwinCmd         = func(name string, args ...string) ([]byte, error) {
+		return exec.Command(name, args...).CombinedOutput()
+	}
+)
 
 func parseDefaultRouteInterface(routeOutput string) string {
 	for _, line := range strings.Split(routeOutput, "\n") {
@@ -76,11 +83,11 @@ func parseNetworksetupProxyOutput(output string) (enabled bool, host string, por
 }
 
 func detectActiveDarwinNetworkService() (string, error) {
-	routeOut, err := exec.Command("route", "-n", "get", "default").CombinedOutput()
+	routeOut, err := runDarwinCmd("route", "-n", "get", "default")
 	if err == nil {
 		iface := parseDefaultRouteInterface(string(routeOut))
 		if iface != "" {
-			orderOut, err2 := exec.Command("networksetup", "-listnetworkserviceorder").CombinedOutput()
+			orderOut, err2 := runDarwinCmd("networksetup", "-listnetworkserviceorder")
 			if err2 == nil {
 				if svc := parseNetworkServiceForDevice(string(orderOut), iface); svc != "" {
 					return svc, nil
@@ -90,7 +97,7 @@ func detectActiveDarwinNetworkService() (string, error) {
 	}
 
 	// Fallback: pick first enabled service, preferring Wi-Fi / Ethernet.
-	listOut, err := exec.Command("networksetup", "-listallnetworkservices").CombinedOutput()
+	listOut, err := runDarwinCmd("networksetup", "-listallnetworkservices")
 	if err != nil {
 		return "", fmt.Errorf("list network services: %w (%s)", err, strings.TrimSpace(string(listOut)))
 	}
@@ -117,15 +124,18 @@ func detectActiveDarwinNetworkService() (string, error) {
 
 func getDarwinProxyState(service string) (sysProxySnapshot, error) {
 	snap := sysProxySnapshot{ServiceName: service}
-	if out, err := exec.Command("networksetup", "-getwebproxy", service).CombinedOutput(); err == nil {
+	if out, err := runDarwinCmd("networksetup", "-getwebproxy", service); err == nil {
 		snap.WebEnabled, snap.WebHost, snap.WebPort = parseNetworksetupProxyOutput(string(out))
 	} else {
 		return snap, fmt.Errorf("getwebproxy %q: %w (%s)", service, err, strings.TrimSpace(string(out)))
 	}
-	if out, err := exec.Command("networksetup", "-getsecurewebproxy", service).CombinedOutput(); err == nil {
+	if out, err := runDarwinCmd("networksetup", "-getsecurewebproxy", service); err == nil {
 		snap.SecureEnabled, snap.SecureHost, snap.SecurePort = parseNetworksetupProxyOutput(string(out))
 	}
-	if out, err := exec.Command("networksetup", "-getproxybypassdomains", service).CombinedOutput(); err == nil {
+	if out, err := runDarwinCmd("networksetup", "-getsocksfirewallproxy", service); err == nil {
+		snap.SocksEnabled, snap.SocksHost, snap.SocksPort = parseNetworksetupProxyOutput(string(out))
+	}
+	if out, err := runDarwinCmd("networksetup", "-getproxybypassdomains", service); err == nil {
 		text := strings.TrimSpace(string(out))
 		if text != "" && !strings.Contains(text, "There aren't any bypass domains") {
 			for _, line := range strings.Split(text, "\n") {
@@ -171,11 +181,81 @@ func (m *SystemProxyManager) Status(expectedPort int, ca *CA) SystemProxyStatus 
 		status.CurrentProxy = fmt.Sprintf("%s:%d", cur.WebHost, cur.WebPort)
 	} else if cur.SecureEnabled && cur.SecureHost != "" && cur.SecurePort > 0 {
 		status.CurrentProxy = fmt.Sprintf("%s:%d", cur.SecureHost, cur.SecurePort)
+	} else if cur.SocksEnabled && cur.SocksHost != "" && cur.SocksPort > 0 {
+		status.CurrentProxy = fmt.Sprintf("socks5://%s:%d", cur.SocksHost, cur.SocksPort)
+	}
+	if backup != nil {
+		status.OriginalProxy = extractSnapshotUpstreams(backup, expectedPort, "system_proxy_backup").formatAddress()
+	} else {
+		status.OriginalProxy = extractSnapshotUpstreams(&cur, expectedPort, "system_proxy").formatAddress()
 	}
 	webMatch := cur.WebEnabled && isLocalProxyMatch(cur.WebHost, cur.WebPort, expectedPort)
 	secureMatch := cur.SecureEnabled && isLocalProxyMatch(cur.SecureHost, cur.SecurePort, expectedPort)
 	status.Enabled = webMatch && secureMatch
 	return status
+}
+
+func (m *SystemProxyManager) DetectOriginalProxies(expectedPort int) (extractedSystemUpstreams, []string) {
+	m.mu.Lock()
+	backup := m.loadBackupLocked()
+	m.mu.Unlock()
+
+	if backup != nil {
+		return extractSnapshotUpstreams(backup, expectedPort, "system_proxy_backup"), backup.BypassDomains
+	}
+	service, err := detectActiveDarwinNetworkService()
+	if err != nil || service == "" {
+		return extractedSystemUpstreams{}, nil
+	}
+	cur, err := getDarwinProxyState(service)
+	if err != nil {
+		return extractedSystemUpstreams{}, nil
+	}
+	return extractSnapshotUpstreams(&cur, expectedPort, "system_proxy"), cur.BypassDomains
+}
+
+func restoreDarwinSnapshot(service string, snap *sysProxySnapshot, expectedPort int) error {
+	if snap == nil {
+		return nil
+	}
+	var restoreErrs []error
+	runStep := func(desc string, args ...string) {
+		if out, err := runDarwinCmd("networksetup", args...); err != nil {
+			restoreErrs = append(restoreErrs, fmt.Errorf("%s: %w (%s)", desc, err, strings.TrimSpace(string(out))))
+		}
+	}
+
+	// Restore HTTP proxy
+	if snap.WebEnabled && snap.WebHost != "" && snap.WebPort > 0 && !isLocalProxyMatch(snap.WebHost, snap.WebPort, expectedPort) {
+		runStep("restore HTTP proxy", "-setwebproxy", service, snap.WebHost, strconv.Itoa(snap.WebPort))
+		runStep("enable HTTP proxy", "-setwebproxystate", service, "on")
+	} else {
+		runStep("disable HTTP proxy", "-setwebproxystate", service, "off")
+	}
+	// Restore HTTPS proxy
+	if snap.SecureEnabled && snap.SecureHost != "" && snap.SecurePort > 0 && !isLocalProxyMatch(snap.SecureHost, snap.SecurePort, expectedPort) {
+		runStep("restore HTTPS proxy", "-setsecurewebproxy", service, snap.SecureHost, strconv.Itoa(snap.SecurePort))
+		runStep("enable HTTPS proxy", "-setsecurewebproxystate", service, "on")
+	} else {
+		runStep("disable HTTPS proxy", "-setsecurewebproxystate", service, "off")
+	}
+	// Restore SOCKS5 proxy
+	if snap.SocksEnabled && snap.SocksHost != "" && snap.SocksPort > 0 && !isLocalProxyMatch(snap.SocksHost, snap.SocksPort, expectedPort) {
+		runStep("restore SOCKS proxy", "-setsocksfirewallproxy", service, snap.SocksHost, strconv.Itoa(snap.SocksPort))
+		runStep("enable SOCKS proxy", "-setsocksfirewallproxystate", service, "on")
+	} else if snap.SocksEnabled {
+		runStep("disable SOCKS proxy", "-setsocksfirewallproxystate", service, "off")
+	}
+	// Restore bypass domains
+	if len(snap.BypassDomains) > 0 {
+		args := append([]string{"-setproxybypassdomains", service}, snap.BypassDomains...)
+		runStep("restore proxy bypass domains", args...)
+	}
+
+	if len(restoreErrs) > 0 {
+		return fmt.Errorf("restore macOS system proxy on %q failed: %w", service, errors.Join(restoreErrs...))
+	}
+	return nil
 }
 
 func (m *SystemProxyManager) Enable(host string, port int) error {
@@ -192,25 +272,71 @@ func (m *SystemProxyManager) Enable(host string, port int) error {
 		return err
 	}
 
-	// Only take a backup snapshot when not already managed by us, so we preserve
-	// the original user config (e.g. off, or Clash/company proxy).
-	if m.loadBackupLocked() == nil {
-		m.saveBackupLocked(&cur)
+	// Save each service's original settings before its first change so even a
+	// failed rollback remains recoverable after a restart.
+	previousBackup := m.loadBackupLocked()
+	addedBackup := false
+	if previousBackup == nil {
+		if err := m.saveBackupLocked(&cur); err != nil {
+			return err
+		}
+		addedBackup = true
+	} else if previousBackup.ServiceName != service && !slices.ContainsFunc(previousBackup.AdditionalServices, func(snap sysProxySnapshot) bool {
+		return snap.ServiceName == service
+	}) {
+		updatedBackup := *previousBackup
+		updatedBackup.AdditionalServices = append(updatedBackup.AdditionalServices, cur)
+		if err := m.saveBackupLocked(&updatedBackup); err != nil {
+			return err
+		}
+		addedBackup = true
+	}
+
+	modified := false
+	rollback := func(enableErr error) error {
+		if modified {
+			if rbErr := restoreDarwinSnapshot(service, &cur, port); rbErr != nil {
+				return fmt.Errorf("%w (rollback failed, backup retained for retry: %v)", enableErr, rbErr)
+			}
+		}
+		if addedBackup {
+			if previousBackup == nil {
+				m.clearBackupLocked()
+			} else if err := m.saveBackupLocked(previousBackup); err != nil {
+				return errors.Join(enableErr, err)
+			}
+		}
+		return enableErr
 	}
 
 	portStr := strconv.Itoa(port)
-	if out, err := exec.Command("networksetup", "-setwebproxy", service, host, portStr).CombinedOutput(); err != nil {
-		return fmt.Errorf("set HTTP proxy on %q: %w (%s)", service, err, strings.TrimSpace(string(out)))
+	if out, err := runDarwinCmd("networksetup", "-setwebproxy", service, host, portStr); err != nil {
+		return rollback(fmt.Errorf("set HTTP proxy on %q: %w (%s)", service, err, strings.TrimSpace(string(out))))
 	}
-	if out, err := exec.Command("networksetup", "-setsecurewebproxy", service, host, portStr).CombinedOutput(); err != nil {
-		return fmt.Errorf("set HTTPS proxy on %q: %w (%s)", service, err, strings.TrimSpace(string(out)))
+	modified = true
+
+	if out, err := runDarwinCmd("networksetup", "-setsecurewebproxy", service, host, portStr); err != nil {
+		return rollback(fmt.Errorf("set HTTPS proxy on %q: %w (%s)", service, err, strings.TrimSpace(string(out))))
 	}
-	_, _ = exec.Command("networksetup", "-setwebproxystate", service, "on").CombinedOutput()
-	_, _ = exec.Command("networksetup", "-setsecurewebproxystate", service, "on").CombinedOutput()
+	if out, err := runDarwinCmd("networksetup", "-setwebproxystate", service, "on"); err != nil {
+		return rollback(fmt.Errorf("enable HTTP proxy on %q: %w (%s)", service, err, strings.TrimSpace(string(out))))
+	}
+	if out, err := runDarwinCmd("networksetup", "-setsecurewebproxystate", service, "on"); err != nil {
+		return rollback(fmt.Errorf("enable HTTPS proxy on %q: %w (%s)", service, err, strings.TrimSpace(string(out))))
+	}
+	// Temporarily turn off any pre-existing SOCKS5 proxy (already backed up) so desktop apps
+	// route through our HTTP/HTTPS MITM proxy instead of bypassing directly to SOCKS5.
+	if cur.SocksEnabled {
+		if out, err := runDarwinCmd("networksetup", "-setsocksfirewallproxystate", service, "off"); err != nil {
+			return rollback(fmt.Errorf("disable SOCKS proxy on %q: %w (%s)", service, err, strings.TrimSpace(string(out))))
+		}
+	}
 
 	bypass := mergeBypassDomains(cur.BypassDomains, darwinRequiredBypass)
 	args := append([]string{"-setproxybypassdomains", service}, bypass...)
-	_, _ = exec.Command("networksetup", args...).CombinedOutput()
+	if out, err := runDarwinCmd("networksetup", args...); err != nil {
+		return rollback(fmt.Errorf("set proxy bypass domains on %q: %w (%s)", service, err, strings.TrimSpace(string(out))))
+	}
 	return nil
 }
 
@@ -231,24 +357,14 @@ func (m *SystemProxyManager) Disable(expectedPort int) error {
 	}
 
 	if backup != nil {
-		// Restore HTTP proxy
-		if backup.WebEnabled && backup.WebHost != "" && backup.WebPort > 0 && !isLocalProxyMatch(backup.WebHost, backup.WebPort, expectedPort) {
-			_, _ = exec.Command("networksetup", "-setwebproxy", service, backup.WebHost, strconv.Itoa(backup.WebPort)).CombinedOutput()
-			_, _ = exec.Command("networksetup", "-setwebproxystate", service, "on").CombinedOutput()
-		} else {
-			_, _ = exec.Command("networksetup", "-setwebproxystate", service, "off").CombinedOutput()
+		restoreErr := restoreDarwinSnapshot(service, backup, expectedPort)
+		for _, snap := range backup.AdditionalServices {
+			if err := restoreDarwinSnapshot(snap.ServiceName, &snap, expectedPort); err != nil {
+				restoreErr = errors.Join(restoreErr, err)
+			}
 		}
-		// Restore HTTPS proxy
-		if backup.SecureEnabled && backup.SecureHost != "" && backup.SecurePort > 0 && !isLocalProxyMatch(backup.SecureHost, backup.SecurePort, expectedPort) {
-			_, _ = exec.Command("networksetup", "-setsecurewebproxy", service, backup.SecureHost, strconv.Itoa(backup.SecurePort)).CombinedOutput()
-			_, _ = exec.Command("networksetup", "-setsecurewebproxystate", service, "on").CombinedOutput()
-		} else {
-			_, _ = exec.Command("networksetup", "-setsecurewebproxystate", service, "off").CombinedOutput()
-		}
-		// Restore bypass domains
-		if len(backup.BypassDomains) > 0 {
-			args := append([]string{"-setproxybypassdomains", service}, backup.BypassDomains...)
-			_, _ = exec.Command("networksetup", args...).CombinedOutput()
+		if restoreErr != nil {
+			return restoreErr
 		}
 		m.clearBackupLocked()
 		return nil
@@ -259,11 +375,19 @@ func (m *SystemProxyManager) Disable(expectedPort int) error {
 	if err != nil {
 		return err
 	}
+	var disableErrs []error
 	if cur.WebEnabled && isLocalProxyMatch(cur.WebHost, cur.WebPort, expectedPort) {
-		_, _ = exec.Command("networksetup", "-setwebproxystate", service, "off").CombinedOutput()
+		if out, err := runDarwinCmd("networksetup", "-setwebproxystate", service, "off"); err != nil {
+			disableErrs = append(disableErrs, fmt.Errorf("disable HTTP proxy: %w (%s)", err, strings.TrimSpace(string(out))))
+		}
 	}
 	if cur.SecureEnabled && isLocalProxyMatch(cur.SecureHost, cur.SecurePort, expectedPort) {
-		_, _ = exec.Command("networksetup", "-setsecurewebproxystate", service, "off").CombinedOutput()
+		if out, err := runDarwinCmd("networksetup", "-setsecurewebproxystate", service, "off"); err != nil {
+			disableErrs = append(disableErrs, fmt.Errorf("disable HTTPS proxy: %w (%s)", err, strings.TrimSpace(string(out))))
+		}
+	}
+	if len(disableErrs) > 0 {
+		return fmt.Errorf("disable macOS system proxy on %q failed: %w", service, errors.Join(disableErrs...))
 	}
 	return nil
 }

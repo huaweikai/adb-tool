@@ -12,9 +12,11 @@ import 'providers/test_session_provider.dart';
 import 'services/api_client.dart';
 import 'services/server_launcher.dart';
 import 'utils/legacy_session_cleanup.dart';
+import 'utils/macos_safe_semantics_binding.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  MacOsSafeWidgetsFlutterBinding.ensureInitialized();
+  await MacOsSafeWidgetsFlutterBinding.syncVoiceOverState();
 
   // Initialize all app-wide singletons via GetIt
   await setupDependencies();
