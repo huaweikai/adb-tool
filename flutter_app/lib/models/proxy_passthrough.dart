@@ -3,10 +3,12 @@ import 'dart:convert';
 class ProxyPassthroughSettings {
   final List<String> hosts;
   final bool decryptSelected;
+  final bool verifyTargetCertificate;
 
   const ProxyPassthroughSettings({
     this.hosts = const [],
     this.decryptSelected = false,
+    this.verifyTargetCertificate = false,
   });
 
   factory ProxyPassthroughSettings.fromJson(Map<String, dynamic> json) {
@@ -14,6 +16,7 @@ class ProxyPassthroughSettings {
     return ProxyPassthroughSettings(
       hosts: hosts is List ? hosts.whereType<String>().toList() : const [],
       decryptSelected: json['decryptSelected'] == true,
+      verifyTargetCertificate: json['verifyTargetCertificate'] == true,
     );
   }
 

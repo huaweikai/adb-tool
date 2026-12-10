@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -316,10 +317,11 @@ func TestProxyPassthroughModeAndImport(t *testing.T) {
 		want string
 	}{
 		{`{"host":"*.google.com"}`, `"hosts":["*.google.com"],"decryptSelected":false`},
+		{`{"verifyTargetCertificate":true}`, `"hosts":["*.google.com"],"decryptSelected":false,"verifyTargetCertificate":true`},
 		{`{"decryptSelected":true}`, `"hosts":[],"decryptSelected":true`},
 		{`{"host":"api.example.com"}`, `"hosts":["api.example.com"],"decryptSelected":true`},
 		{`{"hosts":["API.EXAMPLE.COM","cdn.example.com"],"merge":true}`, `"hosts":["api.example.com","cdn.example.com"],"decryptSelected":true`},
-		{`{"decryptSelected":false}`, `"hosts":["*.google.com"],"decryptSelected":false`},
+		{`{"decryptSelected":false}`, `"hosts":["*.google.com"],"decryptSelected":false,"verifyTargetCertificate":true`},
 	} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, "/api/proxy/passthrough", strings.NewReader(step.body))
@@ -327,6 +329,27 @@ func TestProxyPassthroughModeAndImport(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), step.want) {
 			t.Fatalf("POST %s: code=%d, body=%s", step.body, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestProxyPassthroughCertificateSettingLockedWhileRunning(t *testing.T) {
+	s := newTestProxyServer(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	if err := s.proxyServer.Start(port); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.proxyServer.Close() })
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/proxy/passthrough", strings.NewReader(`{"verifyTargetCertificate":true}`))
+	s.handleProxyPassthrough(w, r)
+	if w.Code != http.StatusConflict || s.proxyServer.Passthrough().VerifyTargetCertificate() {
+		t.Fatalf("expected the running proxy to reject the update, got %d %s", w.Code, w.Body.String())
 	}
 }
 

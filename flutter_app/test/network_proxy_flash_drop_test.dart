@@ -31,11 +31,13 @@ class _FakeFlashDropApiClient extends ApiClient {
   int failedRestoreCount = 0;
   final List<ProxyThrottleProfile> savedHistory = [];
   var passthroughSettings = const ProxyPassthroughSettings();
+  bool proxyRunning = false;
+  bool loseCertificateVerificationAcknowledgement = false;
 
   @override
   Future<ProxyServerStatus> getProxyStatus() async {
     return ProxyServerStatus(
-      running: false,
+      running: proxyRunning,
       port: 8899,
       lanIps: const ['127.0.0.1'],
       sessionCount: 0,
@@ -54,7 +56,23 @@ class _FakeFlashDropApiClient extends ApiClient {
 
   @override
   Future<ProxyPassthroughSettings> setDecryptSelected(bool value) async {
-    return passthroughSettings = ProxyPassthroughSettings(decryptSelected: value);
+    return passthroughSettings = ProxyPassthroughSettings(
+      decryptSelected: value,
+      verifyTargetCertificate: passthroughSettings.verifyTargetCertificate,
+    );
+  }
+
+  @override
+  Future<ProxyPassthroughSettings> setVerifyTargetCertificate(bool value) async {
+    passthroughSettings = ProxyPassthroughSettings(
+      hosts: passthroughSettings.hosts,
+      decryptSelected: passthroughSettings.decryptSelected,
+      verifyTargetCertificate: value,
+    );
+    if (loseCertificateVerificationAcknowledgement) {
+      throw Exception('lost certificate verification acknowledgement');
+    }
+    return passthroughSettings;
   }
 
   @override
@@ -168,6 +186,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('api0.example.com'), findsOneWidget);
+    final verifySwitch = find.widgetWithText(
+      SwitchListTile,
+      tr('networkProxy.verifyTargetCertificate'),
+    );
+    expect(tester.widget<SwitchListTile>(verifySwitch).value, isFalse);
+    api.loseCertificateVerificationAcknowledgement = true;
+    await tester.tap(verifySwitch);
+    await tester.pumpAndSettle();
+    expect(api.passthroughSettings.verifyTargetCertificate, isTrue);
+    expect(tester.widget<SwitchListTile>(verifySwitch).value, isTrue);
     final rules = find.descendant(
       of: find.byType(AlertDialog),
       matching: find.byType(ListView),
@@ -183,6 +211,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.passthroughSettings.decryptSelected, isTrue);
+    expect(tester.widget<SwitchListTile>(verifySwitch).value, isTrue);
     expect(
       find.text(tr('networkProxy.decryptSelectedEmpty')),
       findsOneWidget,
@@ -190,6 +219,15 @@ void main() {
     await tester.tap(find.text(tr('networkProxy.close')));
     await tester.pumpAndSettle();
     expect(find.text('${tr('networkProxy.decryptHostsBtn')} (0)'), findsOneWidget);
+
+    api.proxyRunning = true;
+    await tester.tap(find.text('${tr('networkProxy.decryptHostsBtn')} (0)'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(verifySwitch).onChanged, isNull);
+    expect(find.textContaining(tr('networkProxy.verifyTargetCertificateLocked')), findsOneWidget);
+    expect(find.textContaining(tr('networkProxy.verifyTargetCertificateIpLimit')), findsOneWidget);
+    await tester.tap(find.text(tr('networkProxy.close')));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 

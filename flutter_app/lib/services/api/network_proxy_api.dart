@@ -374,6 +374,9 @@ mixin NetworkProxyApi on ApiBase {
   Future<ProxyPassthroughSettings> setDecryptSelected(bool value) =>
       _updatePassthrough({'decryptSelected': value});
 
+  Future<ProxyPassthroughSettings> setVerifyTargetCertificate(bool value) =>
+      _updatePassthrough({'verifyTargetCertificate': value});
+
   Future<ProxyPassthroughSettings> addPassthroughHost(String host) =>
       _updatePassthrough({'host': host});
 

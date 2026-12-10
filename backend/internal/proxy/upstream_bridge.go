@@ -32,8 +32,8 @@ type upstreamBridgeRoute struct {
 // correctness purposes that go-mitmproxy v1.9.5 cannot handle on its own:
 //
 //  1. Decouples HTTPS upstream proxy TLS verification (strict certificate and
-//     hostname verification via InsecureSkipVerify=false) from go-mitmproxy's
-//     target-site SslInsecure=true MITM setting.
+//     hostname verification via InsecureSkipVerify=false) independently of
+//     go-mitmproxy's target-site verification.
 //  2. Encodes Proxy-Authorization for CONNECT tunnels from raw username and
 //     password instead of url.Userinfo.String(), avoiding URL-encoding
 //     corruption of special characters such as '@', ':', '/', or '%'.

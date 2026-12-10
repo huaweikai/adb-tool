@@ -93,11 +93,10 @@ func (s *Server) Replay(ctx context.Context, req ReplayRequest) (*ProxySession, 
 	}
 
 	transport := &http.Transport{
-		Proxy: nil, // Send directly to upstream without looping back into MITM proxy
+		Proxy: nil, // Send directly to the target without looping back into MITM proxy.
 		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true, // Matches proxy SslInsecure=true for staging/self-signed servers
+			InsecureSkipVerify: !s.passthroughStore.VerifyTargetCertificate(),
 		},
-		DisableCompression: false,
 	}
 	defer transport.CloseIdleConnections()
 

@@ -263,16 +263,22 @@ func (s *Server) handleProxyPassthrough(w http.ResponseWriter, r *http.Request) 
 	case http.MethodPost:
 		defer r.Body.Close()
 		var req struct {
-			Host            string   `json:"host"`
-			Hosts           []string `json:"hosts"`
-			Merge           bool     `json:"merge"`
-			DecryptSelected *bool    `json:"decryptSelected"`
+			Host                    string   `json:"host"`
+			Hosts                   []string `json:"hosts"`
+			Merge                   bool     `json:"merge"`
+			DecryptSelected         *bool    `json:"decryptSelected"`
+			VerifyTargetCertificate *bool    `json:"verifyTargetCertificate"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeAPIError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		switch {
+		case req.VerifyTargetCertificate != nil && (req.DecryptSelected != nil || req.Hosts != nil || req.Host != ""):
+			writeAPIError(w, http.StatusBadRequest, "change certificate verification separately")
+			return
+		case req.VerifyTargetCertificate != nil:
+			updated, err = s.proxyServer.SetVerifyTargetCertificate(*req.VerifyTargetCertificate)
 		case req.DecryptSelected != nil && (req.Hosts != nil || req.Host != ""):
 			writeAPIError(w, http.StatusBadRequest, "change the mode separately from the host list")
 			return
@@ -285,7 +291,7 @@ func (s *Server) handleProxyPassthrough(w http.ResponseWriter, r *http.Request) 
 		case strings.TrimSpace(req.Host) != "":
 			updated, err = store.Add(req.Host)
 		default:
-			writeAPIError(w, http.StatusBadRequest, "host, hosts or decryptSelected required")
+			writeAPIError(w, http.StatusBadRequest, "host, hosts, decryptSelected or verifyTargetCertificate required")
 			return
 		}
 
@@ -302,6 +308,10 @@ func (s *Server) handleProxyPassthrough(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err != nil {
+		if errors.Is(err, proxy.ErrTargetVerificationProxyRunning) {
+			writeAPIError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeAPIError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

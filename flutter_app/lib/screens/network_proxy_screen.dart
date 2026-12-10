@@ -1005,7 +1005,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   Future<void> _openPassthroughDialog() async {
-    await _loadPassthroughSettings();
+    await Future.wait([
+      _loadPassthroughSettings(),
+      _refreshStatus(silent: true),
+    ]);
     if (!mounted) return;
     final inputCtrl = TextEditingController();
     bool busy = false;
@@ -1137,6 +1140,33 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                           fontSize: 12,
                           color: Theme.of(ctx).hintColor,
                         ),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(tr('networkProxy.verifyTargetCertificate')),
+                        subtitle: Text([
+                          tr('networkProxy.verifyTargetCertificateIpLimit'),
+                          tr(_status?.running != false
+                              ? 'networkProxy.verifyTargetCertificateLocked'
+                              : 'networkProxy.verifyTargetCertificateNextStart'),
+                          if (!_passthrough.verifyTargetCertificate)
+                            tr('networkProxy.verifyTargetCertificateOff'),
+                        ].join(' ')),
+                        value: _passthrough.verifyTargetCertificate,
+                        onChanged: busy || _status?.running != false
+                            ? null
+                            : (value) => updateSettings(() async {
+                                  try {
+                                    return await _api
+                                        .setVerifyTargetCertificate(value);
+                                  } catch (_) {
+                                    await Future.wait([
+                                      _loadPassthroughSettings(),
+                                      _refreshStatus(silent: true),
+                                    ]);
+                                    rethrow;
+                                  }
+                                }),
                       ),
                       const SizedBox(height: 12),
                       Row(

@@ -19,9 +19,10 @@ type PassthroughStore struct {
 }
 
 type passthroughConfig struct {
-	Hosts           []string `json:"hosts"`
-	DecryptHosts    []string `json:"decryptHosts"`
-	DecryptSelected bool     `json:"decryptSelected"`
+	Hosts                   []string `json:"hosts"`
+	DecryptHosts            []string `json:"decryptHosts"`
+	DecryptSelected         bool     `json:"decryptSelected"`
+	VerifyTargetCertificate bool     `json:"verifyTargetCertificate"`
 }
 
 func (c *passthroughConfig) activeHosts() *[]string {
@@ -33,13 +34,16 @@ func (c *passthroughConfig) activeHosts() *[]string {
 
 // PassthroughSettings is the active mode and its domain rules.
 type PassthroughSettings struct {
-	Hosts           []string `json:"hosts"`
-	DecryptSelected bool     `json:"decryptSelected"`
+	Hosts                   []string `json:"hosts"`
+	DecryptSelected         bool     `json:"decryptSelected"`
+	VerifyTargetCertificate bool     `json:"verifyTargetCertificate"`
 }
 
 func (c *passthroughConfig) settings() PassthroughSettings {
 	return PassthroughSettings{
-		Hosts: append([]string{}, (*c.activeHosts())...), DecryptSelected: c.DecryptSelected,
+		Hosts:                   append([]string{}, (*c.activeHosts())...),
+		DecryptSelected:         c.DecryptSelected,
+		VerifyTargetCertificate: c.VerifyTargetCertificate,
 	}
 }
 
@@ -147,6 +151,21 @@ func (s *PassthroughStore) SetDecryptSelected(enabled bool) (PassthroughSettings
 	defer s.mu.Unlock()
 	next := s.config
 	next.DecryptSelected = enabled
+	return s.saveLocked(next)
+}
+
+// VerifyTargetCertificate reports the saved target certificate policy.
+func (s *PassthroughStore) VerifyTargetCertificate() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.config.VerifyTargetCertificate
+}
+
+func (s *PassthroughStore) setVerifyTargetCertificate(enabled bool) (PassthroughSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.config
+	next.VerifyTargetCertificate = enabled
 	return s.saveLocked(next)
 }
 

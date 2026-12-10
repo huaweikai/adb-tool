@@ -8,8 +8,47 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestReplayVerifiesTargetCertificate(t *testing.T) {
+	var received atomic.Int32
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		received.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer origin.Close()
+	srv, err := NewServer(Config{StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := ReplayRequest{Method: http.MethodPost, URL: origin.URL, Body: "test payload"}
+	if _, err := srv.SetVerifyTargetCertificate(true); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := srv.Replay(context.Background(), req)
+	if err != nil || sess.StatusCode != http.StatusBadGateway ||
+		!strings.Contains(sess.RespBody, "certificate") || received.Load() != 0 {
+		t.Fatalf("replay should reject an untrusted certificate before sending the request: %+v, %v", sess, err)
+	}
+
+	if _, err := srv.SetVerifyTargetCertificate(false); err != nil {
+		t.Fatal(err)
+	}
+	sess, err = srv.Replay(context.Background(), req)
+	if err != nil || sess.StatusCode != http.StatusNoContent || received.Load() != 1 {
+		t.Fatalf("compatibility mode should reach the origin: %+v, %v", sess, err)
+	}
+
+	if _, err := srv.SetVerifyTargetCertificate(true); err != nil {
+		t.Fatal(err)
+	}
+	sess, err = srv.Replay(context.Background(), req)
+	if err != nil || sess.StatusCode != http.StatusBadGateway || received.Load() != 1 {
+		t.Fatalf("replay should reject the origin after verification is re-enabled: %+v, %v", sess, err)
+	}
+}
 
 func TestReplaySendsRequestRecordsSessionAndDecompressesGzip(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

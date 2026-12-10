@@ -62,6 +62,12 @@ func TestPassthroughSelectiveModeAndLegacyMigration(t *testing.T) {
 	if store.Settings().DecryptSelected || !store.ShouldPassthrough("www.google.com:443") {
 		t.Fatal("legacy file should retain passthrough mode")
 	}
+	if store.VerifyTargetCertificate() {
+		t.Fatal("legacy settings should keep certificate verification off")
+	}
+	if _, err := store.setVerifyTargetCertificate(true); err != nil {
+		t.Fatal(err)
+	}
 
 	settings, err := store.SetDecryptSelected(true)
 	if err != nil || !settings.DecryptSelected || len(settings.Hosts) != 0 {
@@ -76,7 +82,7 @@ func TestPassthroughSelectiveModeAndLegacyMigration(t *testing.T) {
 	}
 
 	store = NewPassthroughStore(dir)
-	if !store.Settings().DecryptSelected ||
+	if !store.Settings().DecryptSelected || !store.VerifyTargetCertificate() ||
 		store.ShouldPassthrough("api.example.com:443") ||
 		store.ShouldPassthrough("deep.svc.example.com") ||
 		store.ShouldPassthrough("[::1]:443") ||
@@ -84,7 +90,8 @@ func TestPassthroughSelectiveModeAndLegacyMigration(t *testing.T) {
 		t.Fatal("reloaded settings should decrypt only exact or wildcard matches")
 	}
 	settings, err = store.SetDecryptSelected(false)
-	if err != nil || settings.DecryptSelected || !slices.Equal(settings.Hosts, []string{"*.google.com"}) {
+	if err != nil || settings.DecryptSelected || !settings.VerifyTargetCertificate ||
+		!slices.Equal(settings.Hosts, []string{"*.google.com"}) {
 		t.Fatalf("switch back to legacy list: %+v, %v", settings, err)
 	}
 }

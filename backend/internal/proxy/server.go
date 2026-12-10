@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -537,6 +538,18 @@ func (s *Server) Port() int {
 	return int(atomic.LoadInt32(&s.port))
 }
 
+var ErrTargetVerificationProxyRunning = errors.New("stop the proxy before changing target certificate verification")
+
+// SetVerifyTargetCertificate saves the policy used at the next proxy start.
+func (s *Server) SetVerifyTargetCertificate(enabled bool) (PassthroughSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.IsRunning() {
+		return PassthroughSettings{}, ErrTargetVerificationProxyRunning
+	}
+	return s.passthroughStore.setVerifyTargetCertificate(enabled)
+}
+
 const proxyStreamLargeBodiesBytes int64 = 1024 * 1024 * 5
 
 // Start begins listening on the given port.
@@ -560,7 +573,7 @@ func (s *Server) Start(port int) error {
 
 	opts := &mitmproxy.Options{
 		Addr:              addr,
-		SslInsecure:       true, // Target-site MITM only; HTTPS upstream proxy TLS is verified strictly by upstreamBridge.
+		SslInsecure:       !s.passthroughStore.VerifyTargetCertificate(),
 		CaRootPath:        s.activeCADirLocked(),
 		StreamLargeBodies: proxyStreamLargeBodiesBytes,
 	}
@@ -1453,7 +1466,8 @@ func (a *proxyAddon) Responseheaders(f *mitmproxy.Flow) {
 		sess.StatusCode = http.StatusOK
 		sess.StatusText = "Tunnel"
 		sess.RespBody = "HTTPS CONNECT Tunnel (" + host + ")\n\n" +
-			"If decrypted HTTP requests for this host do not appear, the app likely rejected the proxy CA certificate (Android 7+ ignores user CAs by default) or uses SSL Pinning."
+			"If no decrypted requests appear, the client may have rejected the proxy CA or used certificate pinning. " +
+			"If target certificate verification is enabled, check the target's certificate and use its hostname instead of an IP address."
 		sess.RespSize = int64(len(sess.RespBody))
 		a.server.sessionBuf.Add(sess)
 		return

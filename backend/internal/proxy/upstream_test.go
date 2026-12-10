@@ -460,7 +460,7 @@ func newMockForwardProxyHandler(
 	})
 }
 
-func startTestProxyServer(t *testing.T, rootCAs *x509.CertPool) (*Server, int, *http.Client) {
+func startTestProxyServer(t *testing.T, upstreamRoots *x509.CertPool) (*Server, int, *http.Client) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -473,22 +473,76 @@ func startTestProxyServer(t *testing.T, rootCAs *x509.CertPool) (*Server, int, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.upstreamRootCAs = rootCAs
+	srv.upstreamRootCAs = upstreamRoots
 	if err := srv.Start(proxyPort); err != nil {
 		t.Fatalf("start proxy: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 
-	// Note: go-mitmproxy generates MITM leaf certs from TLS SNI, which is empty for
-	// literal IP URLs like https://127.0.0.1:<port>. Skip verification only on the
-	// test-client <-> MITM hop; the MITM <-> HTTPS upstream hop still verifies strictly.
+	// The released library issues the client-facing certificate from SNI,
+	// which clients omit for IP literals. The passthrough assertions below
+	// instead verify the target certificate with an explicit trust pool.
 	tr := &http.Transport{
-		Proxy:           http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(proxyPort)}),
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		Proxy:             http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(proxyPort)}),
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		ForceAttemptHTTP2: true,
 	}
 	t.Cleanup(tr.CloseIdleConnections)
 	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
 	return srv, proxyPort, client
+}
+
+func TestHTTPSCaptureVerifiesTargetCertificateAfterRestart(t *testing.T) {
+	var received atomic.Int32
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		received.Add(1)
+		_, _ = io.WriteString(w, "captured over HTTPS")
+	}))
+	defer origin.Close()
+	endpoint := strings.Replace(origin.URL, "127.0.0.1", "localhost", 1)
+
+	srv, port, client := startTestProxyServer(t, nil)
+	if !srv.mitmProxy.Opts.SslInsecure {
+		t.Fatal("certificate verification should default to off")
+	}
+	if _, err := srv.SetVerifyTargetCertificate(true); err != ErrTargetVerificationProxyRunning {
+		t.Fatalf("expected a running proxy to reject setting changes, got %v", err)
+	}
+
+	resp, err := client.Get(endpoint)
+	if err != nil {
+		t.Fatalf("compatibility mode could not capture HTTPS: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "captured over HTTPS" || received.Load() != 1 {
+		t.Fatalf("unexpected compatibility response: status=%d body=%q received=%d err=%v", resp.StatusCode, body, received.Load(), err)
+	}
+
+	client.CloseIdleConnections()
+	if err := srv.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.SetVerifyTargetCertificate(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(port); err != nil {
+		t.Fatal(err)
+	}
+	if srv.mitmProxy.Opts.SslInsecure {
+		t.Fatal("the restarted proxy must verify target certificates")
+	}
+	if _, err := srv.SetVerifyTargetCertificate(false); err != ErrTargetVerificationProxyRunning {
+		t.Fatalf("expected a running proxy to reject disabling verification, got %v", err)
+	}
+
+	if resp, err = client.Get(endpoint); err == nil {
+		resp.Body.Close()
+		t.Fatal("expected the restarted proxy to reject the untrusted target certificate")
+	}
+	if received.Load() != 1 {
+		t.Fatal("an HTTP request reached the target with an invalid certificate in verification mode")
+	}
 }
 
 func TestHTTPSUpstreamVerifiesCertificateAndHostnameIndependentlyOfTargetMITM(t *testing.T) {
@@ -496,7 +550,6 @@ func TestHTTPSUpstreamVerifiesCertificateAndHostnameIndependentlyOfTargetMITM(t 
 		t.Setenv(k, "")
 	}
 
-	// Self-signed target HTTPS origin (untrusted by system roots; MITM SslInsecure=true must still reach it).
 	tlsOrigin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("secret-target-ok"))
@@ -573,7 +626,7 @@ func TestHTTPSUpstreamVerifiesCertificateAndHostnameIndependentlyOfTargetMITM(t 
 		t.Fatalf("hostname-mismatched HTTPS upstream must not receive requests, got %d", connectHits.Load())
 	}
 
-	// 3. Matching host ("127.0.0.1") with trusted upstream CA succeeds even when the target origin is self-signed!
+	// 3. A trusted upstream works with a self-signed target in compatibility mode.
 	if _, err := srvTrusted.SetUpstream(UpstreamConfig{
 		Enabled:     true,
 		Scheme:      "https",
@@ -619,6 +672,8 @@ func TestUpstreamConnectAuthPreservesSpecialCharactersInPassword(t *testing.T) {
 		_, _ = w.Write([]byte("https-ok"))
 	}))
 	defer tlsOrigin.Close()
+	targetRoots := x509.NewCertPool()
+	targetRoots.AddCert(tlsOrigin.Certificate())
 
 	httpOrigin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -677,12 +732,10 @@ func TestUpstreamConnectAuthPreservesSpecialCharactersInPassword(t *testing.T) {
 	if _, err := srv.Passthrough().Add(originURL.Hostname()); err != nil {
 		t.Fatal(err)
 	}
-	passPool := x509.NewCertPool()
-	passPool.AddCert(tlsOrigin.Certificate())
 	passClient := &http.Client{
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(srv.Port())}),
-			TLSClientConfig: &tls.Config{RootCAs: passPool},
+			TLSClientConfig: &tls.Config{RootCAs: targetRoots},
 		},
 		Timeout: 5 * time.Second,
 	}
