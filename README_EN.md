@@ -8,37 +8,45 @@ The project is built with a **Flutter desktop frontend, a Go backend, and an And
 
 ## Screenshots
 
-### Device Home
+### Device Mirroring
 
-![Device Home](assets/main_screen.png)
+![Device Mirroring](assets/english/mirror_screen.png)
 
 ### Real-time Logcat
 
-![Real-time Logcat](assets/logcat_screen.png)
+![Real-time Logcat](assets/english/logcat_screen.png)
 
 ### File Manager
 
-![File Manager](assets/file_manage_screen.png)
+![File Manager](assets/english/file_manage_screen.png)
 
 ### ADB Commands
 
-![ADB Commands](assets/adb_cmd_screen.png)
+![ADB Commands](assets/english/adb_cmd_screen.png)
 
 ### Android Emulator
 
-![Android Emulator](assets/android_emulator_screen.png)
+![Android Emulator](assets/english/android_emulator_screen.png)
 
 ### Test Configuration
 
-![Test Configuration](assets/test_config_screen.png)
+![Test Configuration](assets/english/test_config_screen.png)
 
 ### Test Session
 
-![Test Session](assets/test_session.png)
+![Test Session](assets/english/test_session.png)
 
 ### Settings
 
-![Settings](assets/settings_screen.png)
+![Settings](assets/english/settings_screen.png)
+
+### Capture Crash
+
+![Capture Crash](assets/english/capture_crash_screen.png)
+
+### Capture & Mock
+
+![Capture & Mock](assets/english/capture_mock_screen.png)
 
 ## Features
 

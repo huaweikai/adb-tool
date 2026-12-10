@@ -8,37 +8,45 @@ ADB Tool 是一个面向 Android 调试与测试场景的跨平台桌面工具�
 
 ## 界面预览
 
-### 设备主页
+### 设备投屏
 
-![设备主页](assets/main_screen.png)
+![设备投屏](assets/chinese/mirror_screen.png)
 
 ### Logcat 实时日志
 
-![Logcat 实时日志](assets/logcat_screen.png)
+![Logcat 实时日志](assets/chinese/logcat_screen.png)
 
 ### 文件管理
 
-![文件管理](assets/file_manage_screen.png)
+![文件管理](assets/chinese/file_manage_screen.png)
 
 ### ADB 指令
 
-![ADB 指令](assets/adb_cmd_screen.png)
+![ADB 指令](assets/chinese/adb_cmd_screen.png)
 
 ### Android 模拟器
 
-![Android 模拟器](assets/android_emulator_screen.png)
+![Android 模拟器](assets/chinese/android_emulator_screen.png)
 
 ### 测试配置
 
-![测试配置](assets/test_config_screen.png)
+![测试配置](assets/chinese/test_config_screen.png)
 
 ### 测试会话
 
-![测试会话](assets/test_session.png)
+![测试会话](assets/chinese/test_session.png)
 
 ### 设置
 
-![设置](assets/settings_screen.png)
+![设置](assets/chinese/settings_screen.png)
+
+### 捕获闪退
+
+![捕获闪退](assets/chinese/capture_crash_screen.png)
+
+### 捕获和 Mock
+
+![捕获和 Mock](assets/chinese/capture_mock_screen.png)
 
 ## 主要功能
 
