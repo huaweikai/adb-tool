@@ -863,3 +863,95 @@ func (s *Server) handleProxyAdbRestartForeground(w http.ResponseWriter, r *http.
 		"component":   component,
 	})
 }
+
+func (s *Server) handleProxyAdbCAStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeAPIError(w, http.StatusMethodNotAllowed, "GET required")
+		return
+	}
+	serial := strings.TrimSpace(r.URL.Query().Get("serial"))
+	if serial == "" {
+		writeAPIError(w, http.StatusBadRequest, "serial required")
+		return
+	}
+	if strings.HasPrefix(serial, "ios:") {
+		writeAPIError(w, http.StatusBadRequest, "ADB CA status check is only supported for Android devices")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "CA not initialized")
+		return
+	}
+	ca := s.proxyServer.CA()
+	if ca == nil {
+		writeAPIError(w, http.StatusInternalServerError, "CA not initialized")
+		return
+	}
+	status := s.adb.CheckDeviceCAStatus(r.Context(), serial, ca.SubjectHashOld(), ca.SHA256Hex())
+	writeJSON(w, status)
+}
+
+func (s *Server) handleProxyAdbCAPush(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	defer r.Body.Close()
+
+	var req struct {
+		Serial       string `json:"serial"`
+		OpenSettings *bool  `json:"openSettings"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Serial = strings.TrimSpace(req.Serial)
+	if req.Serial == "" {
+		writeAPIError(w, http.StatusBadRequest, "serial required")
+		return
+	}
+	if strings.HasPrefix(req.Serial, "ios:") {
+		writeAPIError(w, http.StatusBadRequest, "ADB CA push is only supported for Android devices")
+		return
+	}
+	if s.proxyServer == nil {
+		writeAPIError(w, http.StatusInternalServerError, "CA not initialized")
+		return
+	}
+	ca := s.proxyServer.CA()
+	if ca == nil {
+		writeAPIError(w, http.StatusInternalServerError, "CA not initialized")
+		return
+	}
+
+	openSettings := true
+	if req.OpenSettings != nil {
+		openSettings = *req.OpenSettings
+	}
+	res, err := s.adb.PushAndOpenCAInstaller(
+		r.Context(),
+		req.Serial,
+		ca.GetCACertPEM(),
+		ca.SubjectHashOld(),
+		ca.SHA256Hex(),
+		openSettings,
+	)
+	if err != nil {
+		Log.Add("adb push CA error", fmt.Sprintf("device=%s err=%v", req.Serial, err), err, 0)
+		status := http.StatusInternalServerError
+		if errors.Is(err, errUnsupportedCAPushUser) {
+			status = http.StatusConflict
+		}
+		writeAPIError(w, status, err.Error())
+		return
+	}
+	Log.Add(
+		"adb CA pushed",
+		fmt.Sprintf("device=%s path=%s settingsOpened=%v action=%s caLocation=%s",
+			req.Serial, res.RemotePath, res.SettingsOpened, res.OpenedAction, res.CAStatus.Location),
+		nil,
+		0,
+	)
+	writeJSON(w, res)
+}

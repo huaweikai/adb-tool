@@ -158,6 +158,73 @@ class ProxyServerStatus {
   }
 }
 
+class AdbCaStatus {
+  final bool installed;
+  final String location; // 'user' | 'system' | 'none' | 'unknown'
+  final String subjectHash;
+  final String userId;
+  final int sdkInt;
+
+  const AdbCaStatus({
+    this.installed = false,
+    this.location = 'unknown',
+    this.subjectHash = '',
+    this.userId = '',
+    this.sdkInt = 0,
+  });
+
+  factory AdbCaStatus.fromJson(Map<String, dynamic> json) {
+    return AdbCaStatus(
+      installed: json['installed'] == true,
+      location: json['location']?.toString() ?? 'unknown',
+      subjectHash: json['subjectHash']?.toString() ?? '',
+      userId: json['userId']?.toString() ?? '',
+      sdkInt: (json['sdkInt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AdbCaPushResult {
+  final bool ok;
+  final String remotePath;
+  final String fileName;
+  final String subjectHash;
+  final int sdkInt;
+  final bool settingsOpened;
+  final String openedAction;
+  final AdbCaStatus caStatus;
+
+  const AdbCaPushResult({
+    this.ok = false,
+    this.remotePath = '',
+    this.fileName = '',
+    this.subjectHash = '',
+    this.sdkInt = 0,
+    this.settingsOpened = false,
+    this.openedAction = '',
+    this.caStatus = const AdbCaStatus(),
+  });
+
+  factory AdbCaPushResult.fromJson(Map<String, dynamic> json) {
+    final rawStatus = json['caStatus'];
+    final status = rawStatus is Map<String, dynamic>
+        ? AdbCaStatus.fromJson(rawStatus)
+        : (rawStatus is Map
+            ? AdbCaStatus.fromJson(Map<String, dynamic>.from(rawStatus))
+            : const AdbCaStatus());
+    return AdbCaPushResult(
+      ok: json['ok'] == true,
+      remotePath: json['remotePath']?.toString() ?? '',
+      fileName: json['fileName']?.toString() ?? '',
+      subjectHash: json['subjectHash']?.toString() ?? '',
+      sdkInt: (json['sdkInt'] as num?)?.toInt() ?? 0,
+      settingsOpened: json['settingsOpened'] == true,
+      openedAction: json['openedAction']?.toString() ?? '',
+      caStatus: status,
+    );
+  }
+}
+
 mixin NetworkProxyApi on ApiBase {
   Future<ProxyServerStatus> getProxyStatus() async {
     final response = await dio.get('/api/proxy/status');
@@ -559,6 +626,30 @@ mixin NetworkProxyApi on ApiBase {
     final response = await dio.post('/api/proxy/ca/remove-local');
     throwIfNotOk(response);
     return SystemProxyStatus.fromJson(responseMap(response));
+  }
+
+  Future<AdbCaStatus> getAdbCaStatus(String serial) async {
+    final response = await dio.get(
+      '/api/proxy/adb/ca/status',
+      queryParameters: {'serial': serial},
+    );
+    throwIfNotOk(response);
+    return AdbCaStatus.fromJson(responseMap(response));
+  }
+
+  Future<AdbCaPushResult> pushAdbCaCert(
+    String serial, {
+    bool openSettings = true,
+  }) async {
+    final response = await dio.post(
+      '/api/proxy/adb/ca/push',
+      data: {
+        'serial': serial,
+        'openSettings': openSettings,
+      },
+    );
+    throwIfNotOk(response);
+    return AdbCaPushResult.fromJson(responseMap(response));
   }
 
   String getProxyCaDownloadUrl() {

@@ -91,6 +91,11 @@ class _FakeProxyApiClient extends ApiClient {
   }
 
   @override
+  Future<AdbCaStatus> getAdbCaStatus(String serial) async {
+    return const AdbCaStatus(location: 'unknown');
+  }
+
+  @override
   Future<String> restartAdbForegroundApp(
     String serial, {
     String? packageName,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,6 +9,7 @@ import '../models/device.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../utils/proxy_session_filter.dart';
+import 'android_ca_push_section.dart';
 
 /// Deduplicated online Android device entry for ADB HTTP proxy management.
 class AndroidProxyTarget {
@@ -180,11 +183,13 @@ class DeviceProxyDialog extends StatefulWidget {
 
 class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
   late Map<String, String> _proxies;
+  final Map<String, AdbCaStatus> _caStatuses = {};
   final Set<String> _busySerials = {};
   final Set<String> _checkingSerials = {};
   final Set<String> _queriedSerials = {};
   bool _refreshing = true;
   String? _errorMsg;
+  String? _caNoticeMsg;
 
   ApiClient get _api => context.read<ApiClient>();
 
@@ -217,21 +222,34 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
           _proxies[target.stableSerial] = isAdbProxyActive(trimmed) ? trimmed : '';
         } catch (_) {
           // Keep existing cached status if a single device fails to respond.
-        } finally {
-          _queriedSerials.add(target.stableSerial);
-          if (mounted) {
-            setState(() {
-              _checkingSerials.remove(target.stableSerial);
-            });
-          }
+        }
+        _queriedSerials.add(target.stableSerial);
+        if (mounted) {
+          setState(() {
+            _checkingSerials.remove(target.stableSerial);
+          });
         }
       }),
     );
 
     if (mounted) {
-      setState(() {});
       _emitProxies();
+      unawaited(_refreshCAStatuses(targets));
     }
+  }
+
+  Future<void> _refreshCAStatuses(List<AndroidProxyTarget> targets) async {
+    final api = _api;
+    await Future.wait(targets.map((target) async {
+      try {
+        final status = await api.getAdbCaStatus(target.stableSerial);
+        if (mounted) {
+          setState(() => _caStatuses[target.stableSerial] = status);
+        }
+      } catch (_) {
+        // Certificate checks should not interrupt device proxy management.
+      }
+    }));
   }
 
   Future<void> _refreshAll() async {
@@ -681,6 +699,45 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
               ),
             ),
 
+            if (_caNoticeMsg != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Container(
+                key: const ValueKey('device_proxy_ca_notice'),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
+                decoration: BoxDecoration(
+                  color: semantic.success.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(
+                    color: semantic.success.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      size: 16,
+                      color: semantic.success,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: SelectableText(
+                        _caNoticeMsg!,
+                        style: TextStyle(
+                          fontSize: AppFontSize.body,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             if (_errorMsg != null) ...[
               const SizedBox(height: AppSpacing.sm),
               Container(
@@ -789,6 +846,34 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
     );
       },
     );
+  }
+
+  Future<void> _pushCaCertFor(AndroidProxyTarget target) async {
+    if (_busySerials.contains(target.stableSerial)) return;
+    setState(() {
+      _busySerials.add(target.stableSerial);
+      _errorMsg = null;
+      _caNoticeMsg = null;
+    });
+    try {
+      final res = await _api.pushAdbCaCert(
+        target.stableSerial,
+        openSettings: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _caStatuses[target.stableSerial] = res.caStatus;
+        _caNoticeMsg = formatAdbCaPushFeedback(target.displayName, res);
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMsg = '${target.displayName}: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busySerials.remove(target.stableSerial));
+      }
+    }
   }
 
   Future<void> _restartForegroundAppFor(AndroidProxyTarget target) async {
@@ -907,6 +992,19 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
                       color: accentColor,
                       showDot: isOn,
                     ),
+                    if (_caStatuses[target.stableSerial] != null &&
+                        _caStatuses[target.stableSerial]!.location != 'unknown')
+                      _buildStatusPill(
+                        label: _caStatuses[target.stableSerial]!.installed
+                            ? (_caStatuses[target.stableSerial]!.location ==
+                                    'system'
+                                ? tr('networkProxy.adbCaInstalledSystem')
+                                : tr('networkProxy.adbCaInstalledUser'))
+                            : tr('networkProxy.adbCaNotInstalled'),
+                        color: _caStatuses[target.stableSerial]!.installed
+                            ? semantic.success
+                            : semantic.warning,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 3),
@@ -969,6 +1067,23 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
                   tr('networkProxy.deviceProxyApplyCurrent'),
                 ),
               ),
+            IconButton(
+              key: ValueKey(
+                'device_proxy_push_ca_${target.stableSerial}',
+              ),
+              tooltip: tr('networkProxy.adbCaPushTooltip'),
+              icon: Icon(
+                _caStatuses[target.stableSerial]?.installed == true
+                    ? Icons.verified_user
+                    : Icons.verified_user_outlined,
+                size: 18,
+                color: _caStatuses[target.stableSerial]?.installed == true
+                    ? semantic.success
+                    : null,
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _pushCaCertFor(target),
+            ),
             IconButton(
               key: ValueKey(
                 'device_proxy_restart_app_${target.stableSerial}',

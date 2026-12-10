@@ -1,10 +1,12 @@
 package proxy
 
 import (
+	"crypto/md5"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -71,6 +73,27 @@ func (c *CA) GetCACertDER() []byte {
 		return nil
 	}
 	return c.rootCert.Raw
+}
+
+// SHA256Hex returns the uppercase hex-encoded SHA-256 fingerprint of the CA certificate.
+func (c *CA) SHA256Hex() string {
+	if c == nil || c.rootCert == nil {
+		return ""
+	}
+	sum := sha256.Sum256(c.rootCert.Raw)
+	return strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+// SubjectHashOld returns the 8-character lowercase hex OpenSSL subject_hash_old
+// (X509_NAME_hash_old: first 4 bytes of MD5(RawSubject) as little-endian uint32),
+// which Android uses as the filename stem (<hash>.0) in system and user CA stores.
+func (c *CA) SubjectHashOld() string {
+	if c == nil || c.rootCert == nil || len(c.rootCert.RawSubject) == 0 {
+		return ""
+	}
+	sum := md5.Sum(c.rootCert.RawSubject)
+	val := binary.LittleEndian.Uint32(sum[:4])
+	return fmt.Sprintf("%08x", val)
 }
 
 // Info returns human-readable metadata for the root certificate.

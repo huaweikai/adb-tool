@@ -82,7 +82,9 @@ export 'api/network_proxy_api.dart'
         ProxyServerStatus,
         ProxyStatus,
         ProxyCaInfo,
-        SystemProxyStatus;
+        SystemProxyStatus,
+        AdbCaStatus,
+        AdbCaPushResult;
 export 'api/android_crash_api.dart' show AndroidCrashApi;
 
 // ===== Public value types shared across domains =====

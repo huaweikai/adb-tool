@@ -21,6 +21,7 @@ import '../services/api_client.dart';
 import '../utils/jwt_utils.dart';
 import '../utils/proxy_har_utils.dart';
 import '../utils/proxy_session_filter.dart';
+import '../widgets/android_ca_push_section.dart';
 import '../widgets/device_proxy_dialog.dart';
 import '../widgets/json_body_viewer.dart';
 import '../widgets/mock_rule_edit_dialog.dart';
@@ -2320,6 +2321,13 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                           ),
                         );
                       },
+                    ),
+                    AndroidCaPushSection(
+                      key: ValueKey(
+                        caList.where((ca) => ca.active).firstOrNull
+                            ?.sha256Fingerprint,
+                      ),
+                      enabled: !busy,
                     ),
                     ExpansionTile(
                       tilePadding: EdgeInsets.zero,
