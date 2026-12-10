@@ -192,5 +192,74 @@ void main() {
       );
       expect(afterDismiss.shouldWarn, isFalse);
     });
+
+    test(
+      'isolates diagnostics per client so desktop decrypted HTTPS does not mask or misclassify phone CA issue',
+      () {
+        final phoneTunnels = [
+          _makeSession(
+            id: 'p1',
+            method: 'CONNECT',
+            scheme: 'tunnel',
+            host: 'api.app.com',
+            clientId: 'usb:SER_1',
+          ),
+          _makeSession(
+            id: 'p2',
+            method: 'CONNECT',
+            scheme: 'tunnel',
+            host: 'api.app.com',
+            clientId: 'usb:SER_1',
+          ),
+          _makeSession(
+            id: 'p3',
+            method: 'CONNECT',
+            scheme: 'tunnel',
+            host: 'api.app.com',
+            clientId: 'usb:SER_1',
+          ),
+        ];
+
+        // Case 1: Adding desktop decrypted HTTPS to the SAME host must NOT silence phone caUntrusted
+        final withDesktopSameHost = [
+          ...phoneTunnels,
+          _makeSession(
+            id: 'd1',
+            method: 'GET',
+            scheme: 'https',
+            host: 'api.app.com',
+            clientId: 'local',
+          ),
+        ];
+        final reportSame = analyzeTunnelOnlySessions(withDesktopSameHost);
+        expect(reportSame.kind, TunnelDiagnosticKind.caUntrusted);
+        expect(reportSame.clientId, 'usb:SER_1');
+        expect(reportSame.tunnelCount, 3);
+        expect(reportSame.topHost, 'api.app.com');
+
+        // Case 2: Adding desktop decrypted HTTPS to ANOTHER host must NOT misclassify phone as possiblePinning
+        final withDesktopOtherHost = [
+          ...phoneTunnels,
+          _makeSession(
+            id: 'd2',
+            method: 'GET',
+            scheme: 'https',
+            host: 'docs.other.org',
+            clientId: 'local',
+          ),
+        ];
+        final reportOther = analyzeTunnelOnlySessions(withDesktopOtherHost);
+        expect(reportOther.kind, TunnelDiagnosticKind.caUntrusted);
+        expect(reportOther.clientId, 'usb:SER_1');
+        expect(reportOther.tunnelCount, 3);
+
+        // Case 3: Filtering explicitly to desktop client sees no warning
+        final desktopOnly = analyzeTunnelOnlySessions(
+          withDesktopSameHost,
+          clientFilter: 'local',
+        );
+        expect(desktopOnly.shouldWarn, isFalse);
+      },
+    );
   });
 }

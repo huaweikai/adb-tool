@@ -9,11 +9,14 @@ import (
 )
 
 var (
-	installPkgRe        = regexp.MustCompile(`Package\s+(\S+)`)
-	validPkgNameRe      = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$`)
-	resumedActivityRe   = regexp.MustCompile(`(?:topResumedActivity|mResumedActivity|ResumedActivity)[^}\n]*\s([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/[^\s}]+`)
-	focusedWindowRe     = regexp.MustCompile(`(?:mCurrentFocus|mFocusedApp)[^}\n]*\s([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/[^\s}]+`)
-	resolveComponentRe  = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+/[^\s]+)$`)
+	installPkgRe          = regexp.MustCompile(`Package\s+(\S+)`)
+	validPkgNameRe        = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$`)
+	validAndroidUserIDRe  = regexp.MustCompile(`^\d+$`)
+	resumedActivityUserRe = regexp.MustCompile(`(?:topResumedActivity|mResumedActivity|ResumedActivity)[^}\n]*\su(\d+)\s+([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/[^\s}]+`)
+	resumedActivityRe     = regexp.MustCompile(`(?:topResumedActivity|mResumedActivity|ResumedActivity)[^}\n]*\s([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/[^\s}]+`)
+	focusedWindowUserRe   = regexp.MustCompile(`(?:mCurrentFocus|mFocusedApp)[^}\n]*\su(\d+)\s+([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/[^\s}]+`)
+	focusedWindowRe       = regexp.MustCompile(`(?:mCurrentFocus|mFocusedApp)[^}\n]*\s([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/[^\s}]+`)
+	resolveComponentRe    = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+/[^\s]+)$`)
 )
 
 func (m *AdbManager) InstalledPackages(serial string) ([]PackageInfo, error) {
@@ -139,24 +142,56 @@ func isSystemLauncherOrUI(pkg string) bool {
 	return strings.HasPrefix(lower, "com.android.launcher")
 }
 
+// foregroundAppInfo captures the foreground Android package name and its Android user ID
+// (e.g. "0" for primary user, "10" for work profile, or "" if not present in dumpsys output).
+type foregroundAppInfo struct {
+	PackageName string
+	UserID      string
+}
+
+// parseForegroundApp extracts the currently resumed/focused Android package name and user ID
+// from `dumpsys activity activities` or `dumpsys window` output across Android 7–15.
+// Matches that include an explicit u<userId> take precedence over lines missing user ID.
+func parseForegroundApp(dumpsysOut string) foregroundAppInfo {
+	lines := strings.Split(dumpsysOut, "\n")
+	var fallback foregroundAppInfo
+	for _, line := range lines {
+		if m := resumedActivityUserRe.FindStringSubmatch(line); len(m) > 2 {
+			if pkg := strings.TrimSpace(m[2]); isValidAndroidPackageName(pkg) {
+				return foregroundAppInfo{PackageName: pkg, UserID: strings.TrimSpace(m[1])}
+			}
+		}
+		if fallback.PackageName == "" {
+			if m := resumedActivityRe.FindStringSubmatch(line); len(m) > 1 {
+				if pkg := strings.TrimSpace(m[1]); isValidAndroidPackageName(pkg) {
+					fallback = foregroundAppInfo{PackageName: pkg}
+				}
+			}
+		}
+	}
+	for _, line := range lines {
+		if m := focusedWindowUserRe.FindStringSubmatch(line); len(m) > 2 {
+			if pkg := strings.TrimSpace(m[2]); isValidAndroidPackageName(pkg) {
+				if fallback.PackageName == "" || fallback.PackageName == pkg {
+					return foregroundAppInfo{PackageName: pkg, UserID: strings.TrimSpace(m[1])}
+				}
+			}
+		}
+		if fallback.PackageName == "" {
+			if m := focusedWindowRe.FindStringSubmatch(line); len(m) > 1 {
+				if pkg := strings.TrimSpace(m[1]); isValidAndroidPackageName(pkg) {
+					fallback = foregroundAppInfo{PackageName: pkg}
+				}
+			}
+		}
+	}
+	return fallback
+}
+
 // parseForegroundPackage extracts the currently resumed/focused Android package name
 // from `dumpsys activity activities` or `dumpsys window` output across Android 7–15.
 func parseForegroundPackage(dumpsysOut string) string {
-	for _, line := range strings.Split(dumpsysOut, "\n") {
-		if m := resumedActivityRe.FindStringSubmatch(line); len(m) > 1 {
-			if pkg := strings.TrimSpace(m[1]); isValidAndroidPackageName(pkg) {
-				return pkg
-			}
-		}
-	}
-	for _, line := range strings.Split(dumpsysOut, "\n") {
-		if m := focusedWindowRe.FindStringSubmatch(line); len(m) > 1 {
-			if pkg := strings.TrimSpace(m[1]); isValidAndroidPackageName(pkg) {
-				return pkg
-			}
-		}
-	}
-	return ""
+	return parseForegroundApp(dumpsysOut).PackageName
 }
 
 // parseResolvedLauncherComponent extracts `pkg/activity` from `cmd package resolve-activity --brief <pkg>`.
@@ -170,42 +205,93 @@ func parseResolvedLauncherComponent(output string) string {
 	return ""
 }
 
+func parseAndroidUserID(output string) string {
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(raw)
+		if validAndroidUserIDRe.MatchString(line) {
+			return line
+		}
+	}
+	return ""
+}
+
+type adbRawRunner func(ctx context.Context, args ...string) (string, error)
+
+func detectForegroundAppWithRunner(ctx context.Context, serial string, run adbRawRunner) (foregroundAppInfo, error) {
+	var best foregroundAppInfo
+	var firstErr error
+
+	queries := [][]string{
+		{"-s", serial, "shell", "dumpsys", "activity", "activities"},
+		{"-s", serial, "shell", "dumpsys", "window", "displays"},
+		{"-s", serial, "shell", "dumpsys", "window"},
+	}
+
+	for i, args := range queries {
+		out, err := run(ctx, args...)
+		if err != nil {
+			if i == 0 {
+				firstErr = err
+			}
+			continue
+		}
+		info := parseForegroundApp(out)
+		if info.PackageName == "" {
+			continue
+		}
+		if best.PackageName == "" {
+			best = info
+		} else if best.UserID == "" && info.UserID != "" && info.PackageName == best.PackageName {
+			best.UserID = info.UserID
+		}
+		// Only return early once BOTH package name and Android user ID are known;
+		// otherwise continue querying window dumpsys so work-profile user IDs (e.g. u10)
+		// are not missed and misattributed to user 0.
+		if best.PackageName != "" && best.UserID != "" {
+			return best, nil
+		}
+	}
+
+	if best.PackageName != "" {
+		return best, nil
+	}
+	if firstErr != nil {
+		return foregroundAppInfo{}, fmt.Errorf("detect foreground app failed: %w", firstErr)
+	}
+	return foregroundAppInfo{}, fmt.Errorf("could not detect foreground app (screen may be locked)")
+}
+
 // DetectForegroundPackage queries the Android device for the active foreground app package name.
 func (m *AdbManager) DetectForegroundPackage(ctx context.Context, serial string) (string, error) {
-	out, err := m.runRawContext(ctx, "-s", serial, "shell", "dumpsys", "activity", "activities")
-	if err == nil {
-		if pkg := parseForegroundPackage(out); pkg != "" {
-			return pkg, nil
-		}
-	}
-	winOut, winErr := m.runRawContext(ctx, "-s", serial, "shell", "dumpsys", "window", "displays")
-	if winErr == nil {
-		if pkg := parseForegroundPackage(winOut); pkg != "" {
-			return pkg, nil
-		}
-	}
-	winOut2, winErr2 := m.runRawContext(ctx, "-s", serial, "shell", "dumpsys", "window")
-	if winErr2 == nil {
-		if pkg := parseForegroundPackage(winOut2); pkg != "" {
-			return pkg, nil
-		}
-	}
+	info, err := detectForegroundAppWithRunner(ctx, serial, m.runRawContext)
 	if err != nil {
-		return "", fmt.Errorf("detect foreground app failed: %w", err)
+		return "", err
 	}
-	return "", fmt.Errorf("could not detect foreground app (screen may be locked)")
+	return info.PackageName, nil
 }
 
 // RestartForegroundApp force-stops and relaunches either [optionalPkg] or the current foreground app
 // so newly configured HTTP proxy and CA settings take effect immediately.
 func (m *AdbManager) RestartForegroundApp(ctx context.Context, serial, optionalPkg string) (pkg string, component string, err error) {
+	return restartForegroundAppWithRunner(ctx, serial, optionalPkg, m.runRawContext, 250*time.Millisecond)
+}
+
+func restartForegroundAppWithRunner(
+	ctx context.Context,
+	serial, optionalPkg string,
+	run adbRawRunner,
+	stopSettleDelay time.Duration,
+) (pkg string, component string, err error) {
 	pkg = strings.TrimSpace(optionalPkg)
+	userID := ""
 	autoDetected := pkg == ""
 	if autoDetected {
-		pkg, err = m.DetectForegroundPackage(ctx, serial)
-		if err != nil {
-			return "", "", err
+		info, detectErr := detectForegroundAppWithRunner(ctx, serial, run)
+		if detectErr != nil {
+			return "", "", detectErr
 		}
+		pkg = info.PackageName
+		userID = info.UserID
 	}
 	if !isValidAndroidPackageName(pkg) {
 		return "", "", fmt.Errorf("invalid package name: %q", pkg)
@@ -214,30 +300,61 @@ func (m *AdbManager) RestartForegroundApp(ctx context.Context, serial, optionalP
 		return "", "", fmt.Errorf("home screen or system UI (%s) is in foreground; open the target app first", pkg)
 	}
 
-	if out, stopErr := m.runRawContext(ctx, "-s", serial, "shell", "am", "force-stop", pkg); stopErr != nil {
+	// Scope force-stop & launch to a specific Android user so work-profile / secondary-user
+	// copies do not affect personal-profile apps (and vice versa). If we cannot determine
+	// the target user ID, abort rather than running an unscoped `am force-stop` across all users.
+	if userID == "" {
+		if curOut, curErr := run(ctx, "-s", serial, "shell", "am", "get-current-user"); curErr == nil {
+			userID = parseAndroidUserID(curOut)
+		}
+	}
+	if userID == "" {
+		return "", "", fmt.Errorf("could not determine Android user ID for %s; aborting restart to avoid stopping apps in other users or work profiles", pkg)
+	}
+
+	stopArgs := []string{"-s", serial, "shell", "am", "force-stop", "--user", userID, pkg}
+	if out, stopErr := run(ctx, stopArgs...); stopErr != nil {
 		return "", "", fmt.Errorf("force-stop %s failed: %w (out: %s)", pkg, stopErr, strings.TrimSpace(out))
 	}
 
-	select {
-	case <-ctx.Done():
-		return "", "", ctx.Err()
-	case <-time.After(250 * time.Millisecond):
+	if stopSettleDelay > 0 {
+		select {
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		case <-time.After(stopSettleDelay):
+		}
 	}
 
-	// Prefer `cmd package resolve-activity --brief` + `am start -n` (clean on Android 8-15).
-	resolveOut, rErr := m.runRawContext(ctx, "-s", serial, "shell", "cmd", "package", "resolve-activity", "--brief", pkg)
+	// Prefer `cmd package resolve-activity --user <id> --brief` + `am start --user <id> -n` (clean on Android 8-15).
+	resolveArgs := []string{"-s", serial, "shell", "cmd", "package", "resolve-activity", "--user", userID, "--brief", pkg}
+	resolveOut, rErr := run(ctx, resolveArgs...)
 	if rErr == nil {
 		if comp := parseResolvedLauncherComponent(resolveOut); comp != "" {
-			if startOut, sErr := m.runRawContext(ctx, "-s", serial, "shell", "am", "start", "-n", comp); sErr == nil && !strings.Contains(startOut, "Error:") {
+			startArgs := []string{"-s", serial, "shell", "am", "start", "--user", userID, "-n", comp}
+			if startOut, sErr := run(ctx, startArgs...); sErr == nil && !strings.Contains(startOut, "Error:") {
 				return pkg, comp, nil
 			}
 		}
 	}
 
-	// Fallback to monkey launcher intent for older Android versions or OEM quirks.
-	monkeyOut, mErr := m.runRawContext(ctx, "-s", serial, "shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1")
-	if mErr != nil {
+	// User-scoped launcher intent fallback (supports work profile / secondary users without touching user 0).
+	intentArgs := []string{"-s", serial, "shell", "am", "start", "--user", userID, "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg}
+	intentOut, intentErr := run(ctx, intentArgs...)
+	if intentErr == nil && !strings.Contains(intentOut, "Error:") {
+		return pkg, "", nil
+	}
+
+	// Monkey does not support --user; only use it as a last resort for primary user 0.
+	if userID == "0" {
+		monkeyOut, mErr := run(ctx, "-s", serial, "shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1")
+		if mErr == nil {
+			return pkg, "", nil
+		}
 		return pkg, "", fmt.Errorf("relaunch %s failed: %w (out: %s)", pkg, mErr, strings.TrimSpace(monkeyOut))
 	}
-	return pkg, "", nil
+
+	if intentErr != nil {
+		return pkg, "", fmt.Errorf("relaunch %s for user %s failed: %w (out: %s)", pkg, userID, intentErr, strings.TrimSpace(intentOut))
+	}
+	return pkg, "", fmt.Errorf("relaunch %s for user %s failed: %s", pkg, userID, strings.TrimSpace(intentOut))
 }

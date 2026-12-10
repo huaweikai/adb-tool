@@ -219,8 +219,13 @@ type bandwidthBucket struct {
 }
 
 func (b *bandwidthBucket) reserve(n int) time.Duration {
+	wait, _, _ := b.reserveWithEnd(n)
+	return wait
+}
+
+func (b *bandwidthBucket) reserveWithEnd(n int) (wait time.Duration, reservedEnd time.Time, chunkDur time.Duration) {
 	if b == nil || b.bytesPerSec <= 0 || n <= 0 {
-		return 0
+		return 0, time.Time{}, 0
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -228,9 +233,24 @@ func (b *bandwidthBucket) reserve(n int) time.Duration {
 	if b.nextAllowed.IsZero() || now.After(b.nextAllowed) {
 		b.nextAllowed = now
 	}
-	chunkDur := time.Duration(float64(n) / float64(b.bytesPerSec) * float64(time.Second))
+	chunkDur = time.Duration(float64(n) / float64(b.bytesPerSec) * float64(time.Second))
 	b.nextAllowed = b.nextAllowed.Add(chunkDur)
-	return b.nextAllowed.Sub(now)
+	return b.nextAllowed.Sub(now), b.nextAllowed, chunkDur
+}
+
+func (b *bandwidthBucket) refund(unused time.Duration) {
+	if b == nil || unused <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now()
+	if b.nextAllowed.After(now) {
+		b.nextAllowed = b.nextAllowed.Add(-unused)
+		if b.nextAllowed.Before(now) {
+			b.nextAllowed = now
+		}
+	}
 }
 
 // ThrottleStore manages the active ThrottleProfile with persistence.
@@ -355,9 +375,51 @@ func (s *ThrottleStore) RecordMatch() {
 	}
 }
 
+func (s *ThrottleStore) RecordMatchIfCurrent(abortCh <-chan struct{}) {
+	if s == nil {
+		return
+	}
+	if abortCh == nil {
+		s.matchedCount.Add(1)
+		return
+	}
+	s.mu.RLock()
+	if s.epochCh == abortCh {
+		s.matchedCount.Add(1)
+	}
+	s.mu.RUnlock()
+}
+
 func (s *ThrottleStore) RecordDrop() {
 	if s != nil {
 		s.droppedCount.Add(1)
+	}
+}
+
+func (s *ThrottleStore) RecordDropIfCurrent(abortCh <-chan struct{}) {
+	if s == nil {
+		return
+	}
+	if abortCh == nil {
+		s.droppedCount.Add(1)
+		return
+	}
+	s.mu.RLock()
+	if s.epochCh == abortCh {
+		s.droppedCount.Add(1)
+	}
+	s.mu.RUnlock()
+}
+
+func isAbortClosed(abortCh <-chan struct{}) bool {
+	if abortCh == nil {
+		return false
+	}
+	select {
+	case <-abortCh:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -410,10 +472,23 @@ func sleepWithContextOrAbort(ctx context.Context, abortCh <-chan struct{}, ms in
 	if ms <= 0 {
 		return true
 	}
-	if ms > maxThrottleSleepMs {
-		ms = maxThrottleSleepMs
+	return sleepDurationWithContextOrAbort(ctx, abortCh, time.Duration(ms)*time.Millisecond)
+}
+
+// sleepDurationWithContextOrAbort sleeps for [d] unless ctx is canceled (returns false)
+// or abortCh closes (returns true immediately).
+func sleepDurationWithContextOrAbort(ctx context.Context, abortCh <-chan struct{}, d time.Duration) bool {
+	if d <= 0 {
+		return true
 	}
-	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+	maxDur := time.Duration(maxThrottleSleepMs) * time.Millisecond
+	if d > maxDur {
+		d = maxDur
+	}
+	if isAbortClosed(abortCh) {
+		return true
+	}
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	if ctx == nil && abortCh == nil {
 		<-timer.C
@@ -457,6 +532,80 @@ func newThrottledReader(r io.Reader, bytesPerSec int64, ctx context.Context) io.
 	return newThrottledReaderWithOptions(r, bytesPerSec, ctx, nil, nil, nil)
 }
 
+func throttleChunkSize(bytesPerSec int64) int {
+	// Aim for ~50ms per chunk so progress bars animate smoothly and canceled
+	// requests never pre-reserve large chunks of a shared bandwidth bucket.
+	chunk := int(bytesPerSec / 20)
+	if chunk < 256 {
+		chunk = 256
+	}
+	if chunk > 16*1024 {
+		chunk = 16 * 1024
+	}
+	return chunk
+}
+
+// paceBufferedUpload sleeps incrementally in ~50ms slices for a buffered request body.
+// Returns false ONLY when ctx is canceled; unused bucket reservation for the active
+// slice is refunded so canceled uploads never stall subsequent sibling requests.
+func paceBufferedUpload(
+	ctx context.Context,
+	abortCh <-chan struct{},
+	totalBytes int,
+	bytesPerSec int64,
+	bucket *bandwidthBucket,
+) bool {
+	if totalBytes <= 0 || bytesPerSec <= 0 {
+		return true
+	}
+	chunkSize := throttleChunkSize(bytesPerSec)
+	remaining := totalBytes
+	for remaining > 0 {
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return false
+			default:
+			}
+		}
+		if isAbortClosed(abortCh) {
+			return true
+		}
+		n := remaining
+		if n > chunkSize {
+			n = chunkSize
+		}
+		remaining -= n
+
+		var (
+			wait        time.Duration
+			reservedEnd time.Time
+			chunkDur    time.Duration
+		)
+		if bucket != nil {
+			wait, reservedEnd, chunkDur = bucket.reserveWithEnd(n)
+		} else {
+			wait = time.Duration(float64(n) / float64(bytesPerSec) * float64(time.Second))
+		}
+		if wait > 0 {
+			if !sleepDurationWithContextOrAbort(ctx, abortCh, wait) {
+				if bucket != nil && !reservedEnd.IsZero() {
+					unused := time.Until(reservedEnd)
+					if unused > chunkDur {
+						unused = chunkDur
+					}
+					bucket.refund(unused)
+				}
+				return false
+			}
+			if isAbortClosed(abortCh) {
+				return true
+			}
+		}
+	}
+	return true
+}
+
 func newThrottledReaderWithOptions(
 	r io.Reader,
 	bytesPerSec int64,
@@ -468,18 +617,10 @@ func newThrottledReaderWithOptions(
 	if r == nil || bytesPerSec <= 0 {
 		return r
 	}
-	// Aim for ~50ms per chunk so progress bars & image loading animate smoothly.
-	chunk := int(bytesPerSec / 20)
-	if chunk < 256 {
-		chunk = 256
-	}
-	if chunk > 16*1024 {
-		chunk = 16 * 1024
-	}
 	return &throttledReader{
 		r:           r,
 		bytesPerSec: bytesPerSec,
-		chunkSize:   chunk,
+		chunkSize:   throttleChunkSize(bytesPerSec),
 		ctx:         ctx,
 		abortCh:     abortCh,
 		bucket:      bucket,
@@ -532,16 +673,20 @@ func (t *throttledReader) Read(p []byte) (int, error) {
 
 	n, err := t.r.Read(slice)
 	if n > 0 && !t.checkBypassed() {
-		var wait time.Duration
+		var (
+			wait        time.Duration
+			reservedEnd time.Time
+			chunkDur    time.Duration
+		)
 		if t.bucket != nil {
-			wait = t.bucket.reserve(n)
+			wait, reservedEnd, chunkDur = t.bucket.reserveWithEnd(n)
 		} else {
 			now := time.Now()
 			// Reset schedule when upstream paused so idle periods cannot accumulate burst credit.
 			if t.nextAllowed.IsZero() || now.After(t.nextAllowed) {
 				t.nextAllowed = now
 			}
-			chunkDur := time.Duration(float64(n) / float64(t.bytesPerSec) * float64(time.Second))
+			chunkDur = time.Duration(float64(n) / float64(t.bytesPerSec) * float64(time.Second))
 			t.nextAllowed = t.nextAllowed.Add(chunkDur)
 			wait = time.Until(t.nextAllowed)
 		}
@@ -555,6 +700,13 @@ func (t *throttledReader) Read(p []byte) (int, error) {
 					t.bypassed = true
 				case <-t.ctx.Done():
 					timer.Stop()
+					if t.bucket != nil && !reservedEnd.IsZero() {
+						unused := time.Until(reservedEnd)
+						if unused > chunkDur {
+							unused = chunkDur
+						}
+						t.bucket.refund(unused)
+					}
 					t.notifyDone()
 					return n, t.ctx.Err()
 				}

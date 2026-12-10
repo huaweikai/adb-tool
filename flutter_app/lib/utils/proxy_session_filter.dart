@@ -347,7 +347,12 @@ bool _matchesDurationExpr(int durationMs, String rawExpr) {
     }
     if (v.endsWith('s')) {
       final sec = double.tryParse(v.substring(0, v.length - 1).trim());
-      return sec != null ? (sec * 1000).round() : null;
+      if (sec == null || !sec.isFinite) return null;
+      final ms = sec * 1000;
+      // Guard against Infinity/NaN (which throw on round()) and out-of-range
+      // values beyond JS/int53 safe integer bounds.
+      if (!ms.isFinite || ms.abs() > 9007199254740991.0) return null;
+      return ms.round();
     }
     return int.tryParse(v);
   }
@@ -593,15 +598,39 @@ class TunnelDiagnosticReport {
   final int tunnelCount;
   final String topHost;
   final int topHostCount;
+  final String clientId;
 
   const TunnelDiagnosticReport({
     this.kind = TunnelDiagnosticKind.none,
     this.tunnelCount = 0,
     this.topHost = '',
     this.topHostCount = 0,
+    this.clientId = '',
   });
 
   bool get shouldWarn => kind != TunnelDiagnosticKind.none;
+}
+
+class _TunnelClientStats {
+  int totalTunnels = 0;
+  int totalDecryptedHttps = 0;
+  final Map<String, int> tunnelsByHost = {};
+  final Set<String> decryptedHttpsHosts = {};
+}
+
+bool _isHigherPriorityDiag(
+  TunnelDiagnosticReport candidate,
+  TunnelDiagnosticReport? current,
+) {
+  if (current == null) return true;
+  if (candidate.tunnelCount != current.tunnelCount) {
+    return candidate.tunnelCount > current.tunnelCount;
+  }
+  final candIsMobile =
+      candidate.clientId.isNotEmpty && candidate.clientId != 'local';
+  final currIsMobile =
+      current.clientId.isNotEmpty && current.clientId != 'local';
+  return candIsMobile && !currIsMobile;
 }
 
 bool _hostMatchesPassthroughPattern(String host, String pattern) {
@@ -617,90 +646,108 @@ bool _hostMatchesPassthroughPattern(String host, String pattern) {
   return normHost == normPat;
 }
 
-/// Inspects captured [sessions] to detect two common mobile HTTPS capture issues:
-/// 1. [TunnelDiagnosticKind.caUntrusted]: [minTunnels]+ CONNECT tunnels with zero
-///    decrypted HTTPS requests overall (device likely has not trusted the proxy CA).
-/// 2. [TunnelDiagnosticKind.possiblePinning]: other HTTPS hosts decrypt fine, but
-///    a specific non-passthrough host shows [minTunnels]+ tunnels and zero decrypted
-///    HTTPS traffic (strong SSL Pinning signal).
+/// Inspects captured [sessions] per client/device origin to detect two common
+/// mobile HTTPS capture issues without cross-client interference:
+/// 1. [TunnelDiagnosticKind.caUntrusted]: a client origin has [minTunnels]+
+///    CONNECT tunnels with zero decrypted HTTPS requests (that device likely has
+///    not trusted the proxy CA).
+/// 2. [TunnelDiagnosticKind.possiblePinning]: other HTTPS hosts from the same
+///    client origin decrypt fine, but a specific non-passthrough host shows
+///    [minTunnels]+ tunnels and zero decrypted HTTPS traffic (strong SSL Pinning
+///    signal).
 TunnelDiagnosticReport analyzeTunnelOnlySessions(
   List<ProxySession> sessions, {
   int minTunnels = 3,
   Iterable<String> passthroughHosts = const [],
   Set<String> dismissedPinningHosts = const {},
+  String clientFilter = '',
 }) {
   if (sessions.isEmpty) return const TunnelDiagnosticReport();
 
   final passthroughList = passthroughHosts.toList();
-  int totalTunnels = 0;
-  int totalDecryptedHttps = 0;
-  final tunnelsByHost = <String, int>{};
-  final decryptedHttpsHosts = <String>{};
+  final normalizedClientFilter = clientFilter.trim();
+  final byClient = <String, _TunnelClientStats>{};
 
   for (final s in sessions) {
     final cid = resolveSessionClientId(s);
     if (cid == 'replay' || cid == 'har') continue;
+    if (normalizedClientFilter.isNotEmpty && cid != normalizedClientFilter) {
+      continue;
+    }
 
     final host = extractSessionHost(s);
     if (host == 'mitm.it' || host == 'adb.tool') continue;
 
+    final stats = byClient.putIfAbsent(cid, _TunnelClientStats.new);
     final isTunnel =
         s.method.toUpperCase() == 'CONNECT' || s.scheme.toLowerCase() == 'tunnel';
     if (isTunnel) {
       final isPassthrough = host.isNotEmpty &&
           passthroughList.any((p) => _hostMatchesPassthroughPattern(host, p));
       if (isPassthrough) continue;
-      totalTunnels++;
+      stats.totalTunnels++;
       if (host.isNotEmpty) {
-        tunnelsByHost[host] = (tunnelsByHost[host] ?? 0) + 1;
+        stats.tunnelsByHost[host] = (stats.tunnelsByHost[host] ?? 0) + 1;
       }
     } else if (s.scheme.toLowerCase() == 'https') {
-      totalDecryptedHttps++;
+      stats.totalDecryptedHttps++;
       if (host.isNotEmpty) {
-        decryptedHttpsHosts.add(host);
+        stats.decryptedHttpsHosts.add(host);
       }
     }
   }
 
-  String bestHost = '';
-  int bestCount = 0;
-  tunnelsByHost.forEach((host, count) {
-    if (decryptedHttpsHosts.contains(host)) return;
-    if (count > bestCount) {
-      bestHost = host;
-      bestCount = count;
+  TunnelDiagnosticReport? bestCaReport;
+  TunnelDiagnosticReport? bestPinReport;
+
+  byClient.forEach((cid, stats) {
+    if (stats.totalDecryptedHttps == 0 && stats.totalTunnels >= minTunnels) {
+      String bestHost = '';
+      int bestCount = 0;
+      stats.tunnelsByHost.forEach((host, count) {
+        if (stats.decryptedHttpsHosts.contains(host)) return;
+        if (count > bestCount) {
+          bestHost = host;
+          bestCount = count;
+        }
+      });
+      final candidate = TunnelDiagnosticReport(
+        kind: TunnelDiagnosticKind.caUntrusted,
+        tunnelCount: stats.totalTunnels,
+        topHost: bestHost,
+        topHostCount: bestCount,
+        clientId: cid,
+      );
+      if (_isHigherPriorityDiag(candidate, bestCaReport)) {
+        bestCaReport = candidate;
+      }
+      return;
+    }
+
+    // Per-host SSL Pinning detection when other hosts from the SAME client decrypt normally.
+    String bestPinHost = '';
+    int bestPinCount = 0;
+    stats.tunnelsByHost.forEach((host, count) {
+      if (stats.decryptedHttpsHosts.contains(host)) return;
+      if (dismissedPinningHosts.contains(host)) return;
+      if (count >= minTunnels && count > bestPinCount) {
+        bestPinHost = host;
+        bestPinCount = count;
+      }
+    });
+    if (bestPinHost.isNotEmpty) {
+      final candidate = TunnelDiagnosticReport(
+        kind: TunnelDiagnosticKind.possiblePinning,
+        tunnelCount: bestPinCount,
+        topHost: bestPinHost,
+        topHostCount: bestPinCount,
+        clientId: cid,
+      );
+      if (_isHigherPriorityDiag(candidate, bestPinReport)) {
+        bestPinReport = candidate;
+      }
     }
   });
 
-  if (totalDecryptedHttps == 0 && totalTunnels >= minTunnels) {
-    return TunnelDiagnosticReport(
-      kind: TunnelDiagnosticKind.caUntrusted,
-      tunnelCount: totalTunnels,
-      topHost: bestHost,
-      topHostCount: bestCount,
-    );
-  }
-
-  // Per-host SSL Pinning detection when other hosts decrypt normally.
-  String bestPinHost = '';
-  int bestPinCount = 0;
-  tunnelsByHost.forEach((host, count) {
-    if (decryptedHttpsHosts.contains(host)) return;
-    if (dismissedPinningHosts.contains(host)) return;
-    if (count >= minTunnels && count > bestPinCount) {
-      bestPinHost = host;
-      bestPinCount = count;
-    }
-  });
-
-  if (bestPinHost.isNotEmpty) {
-    return TunnelDiagnosticReport(
-      kind: TunnelDiagnosticKind.possiblePinning,
-      tunnelCount: bestPinCount,
-      topHost: bestPinHost,
-      topHostCount: bestPinCount,
-    );
-  }
-
-  return const TunnelDiagnosticReport();
+  return bestCaReport ?? bestPinReport ?? const TunnelDiagnosticReport();
 }

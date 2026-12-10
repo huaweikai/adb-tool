@@ -545,6 +545,36 @@ void main() {
         ).map((e) => e.id).toList(),
         ['very_slow_api'],
       );
+
+      // Overflow / non-finite duration expressions must never throw
+      for (final expr in const [
+        'ms:1e309s',
+        'ms:1e308s',
+        'ms:-1e308s',
+        'ms:nans',
+        'ms:infinitys',
+        'ms:-infinitys',
+        'ms:1e20s',
+        'ms:>=1e308s',
+        'ms:0s..1e308s',
+      ]) {
+        expect(
+          () => filterProxySessions(
+            richSessions,
+            ProxySessionFilterConfig(query: expr),
+          ),
+          returnsNormally,
+          reason: 'expression "$expr" must not throw',
+        );
+        expect(
+          filterProxySessions(
+            richSessions,
+            ProxySessionFilterConfig(query: expr),
+          ),
+          isEmpty,
+          reason: 'invalid/non-finite expression "$expr" should match nothing',
+        );
+      }
     });
   });
 }

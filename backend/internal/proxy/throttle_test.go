@@ -6,7 +6,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -570,5 +572,606 @@ func TestThrottleBlackholeStatsWebSocketSharedBucketAndExcludeMode(t *testing.T)
 	elapsed := time.Since(start)
 	if elapsed < 320*time.Millisecond {
 		t.Fatalf("expected 2 concurrent readers sharing 32KB/s bucket for 16KB total to take >=320ms, took %v", elapsed)
+	}
+}
+
+func TestThrottleLargeUploadMockPrecedenceAndOffline(t *testing.T) {
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+
+	// Enable 100% drop (offline) + Mock rule returning 201 on /v1/upload
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "offline",
+		DropRatePct: 100,
+		DropMode:    "drop",
+	})
+	srv.Rules().Save(&MockRule{
+		Name:       "Upload Mock",
+		Enabled:    true,
+		Method:     http.MethodPost,
+		URLPattern: "/v1/upload",
+		Action:     "mock",
+		MockStatus: http.StatusCreated,
+		MockBody:   `{"mocked":"upload"}`,
+	})
+
+	uploadURL, _ := url.Parse("https://api.example.com/v1/upload")
+
+	// 1. Small 1 KiB POST hits Mock in Request() -> 201
+	smallRaw, _ := http.NewRequest(http.MethodPost, uploadURL.String(), bytes.NewReader(make([]byte, 1024)))
+	smallRaw.ContentLength = 1024
+	fSmall := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Request: &mitmproxy.Request{
+			Method: http.MethodPost,
+			URL:    uploadURL,
+			Header: make(http.Header),
+			Body:   make([]byte, 1024),
+		},
+	}
+	// Populate unexported raw via Requestheaders/Request simulation:
+	// small upload runs Requestheaders then Request.
+	_ = smallRaw
+	addon.Requestheaders(fSmall)
+	addon.Request(fSmall)
+	if fSmall.Response == nil || fSmall.Response.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 1 KiB POST to return mock 201, got %+v", fSmall.Response)
+	}
+
+	// 2. End-to-end real proxy test with 5 MiB + 1 byte POST:
+	// go-mitmproxy skips Addon.Request() for >= 5 MiB uploads, so Requestheaders()
+	// must apply the Mock rule instead of forwarding to upstream (202).
+	upstreamHits := 0
+	var upstreamMu sync.Mutex
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		upstreamMu.Lock()
+		upstreamHits++
+		upstreamMu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	})
+	upLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upSrv := &http.Server{Handler: upstream}
+	go func() { _ = upSrv.Serve(upLn) }()
+	defer upSrv.Close()
+
+	// Allocate an ephemeral free port for proxy server
+	tmpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyPort := tmpLn.Addr().(*net.TCPAddr).Port
+	_ = tmpLn.Close()
+
+	if err := srv.Start(proxyPort); err != nil {
+		t.Fatalf("start proxy: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(proxyPort)}),
+		},
+		Timeout: 10 * time.Second,
+	}
+
+	target := "http://" + upLn.Addr().String() + "/v1/upload"
+
+	// 2a. 5 MiB + 1 byte POST matching Mock rule -> must return Mock 201 and never reach upstream
+	bigPayload := bytes.Repeat([]byte("a"), int(proxyStreamLargeBodiesBytes)+1)
+	reqBigMock, _ := http.NewRequest(http.MethodPost, target, bytes.NewReader(bigPayload))
+	reqBigMock.ContentLength = int64(len(bigPayload))
+	respBigMock, err := client.Do(reqBigMock)
+	if err != nil {
+		t.Fatalf("5 MiB+1 mocked POST failed: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, respBigMock.Body)
+	_ = respBigMock.Body.Close()
+	if respBigMock.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 5 MiB+1 POST to return mock 201, got %d", respBigMock.StatusCode)
+	}
+	upstreamMu.Lock()
+	hitsAfterMock := upstreamHits
+	upstreamMu.Unlock()
+	if hitsAfterMock != 0 {
+		t.Fatalf("expected 5 MiB+1 mocked POST not to reach upstream, got %d hits", hitsAfterMock)
+	}
+
+	// 2b. 5 MiB + 1 byte POST NOT matching Mock under 100% drop -> must return 502 and never reach upstream
+	targetNoMock := "http://" + upLn.Addr().String() + "/v1/other-upload"
+	reqBigDrop, _ := http.NewRequest(http.MethodPost, targetNoMock, bytes.NewReader(bigPayload))
+	reqBigDrop.ContentLength = int64(len(bigPayload))
+	respBigDrop, err := client.Do(reqBigDrop)
+	if err != nil {
+		t.Fatalf("5 MiB+1 dropped POST failed: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, respBigDrop.Body)
+	_ = respBigDrop.Body.Close()
+	if respBigDrop.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 5 MiB+1 non-mocked POST under offline throttle to return 502, got %d", respBigDrop.StatusCode)
+	}
+	upstreamMu.Lock()
+	hitsAfterDrop := upstreamHits
+	upstreamMu.Unlock()
+	if hitsAfterDrop != 0 {
+		t.Fatalf("expected dropped 5 MiB+1 POST not to reach upstream, got %d hits", hitsAfterDrop)
+	}
+
+	// 3. Chunked streaming upload (> 5 MiB, ContentLength=-1, no Content-Length header)
+	// must NEVER reach the real upstream when hitting Mock (with throttle OFF or ON)
+	// or when hitting 100% drop (without Mock).
+	newChunkedReq := func(rawURL string) *http.Request {
+		// Wrap bytes.Reader with io.NopCloser so net/http cannot infer ContentLength
+		// and sends Transfer-Encoding: chunked (ContentLength = -1).
+		r := struct{ io.Reader }{bytes.NewReader(bigPayload)}
+		req, _ := http.NewRequest(http.MethodPost, rawURL, io.NopCloser(r))
+		req.ContentLength = -1
+		return req
+	}
+
+	// 3a. Throttle OFF + Mock rule -> chunked 5 MiB+1 POST returns Mock 201, 0 upstream hits
+	srv.Throttle().Set(ThrottleProfile{Enabled: false, Preset: "off"})
+	respChunkedMockOff, err := client.Do(newChunkedReq(target))
+	if err != nil {
+		t.Fatalf("chunked 5 MiB+1 mocked POST (throttle off) failed: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, respChunkedMockOff.Body)
+	_ = respChunkedMockOff.Body.Close()
+	if respChunkedMockOff.StatusCode != http.StatusCreated {
+		t.Fatalf("expected chunked 5 MiB+1 POST with throttle off to return mock 201, got %d", respChunkedMockOff.StatusCode)
+	}
+	upstreamMu.Lock()
+	hitsChunkedMockOff := upstreamHits
+	upstreamMu.Unlock()
+	if hitsChunkedMockOff != 0 {
+		t.Fatalf("expected chunked 5 MiB+1 mocked POST not to reach upstream, got %d hits", hitsChunkedMockOff)
+	}
+
+	// 3b. Throttle 100% drop + NO Mock rule -> chunked 5 MiB+1 POST returns 502, 0 upstream hits
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "offline",
+		DropRatePct: 100,
+		DropMode:    "drop",
+	})
+	respChunkedDrop, err := client.Do(newChunkedReq(targetNoMock))
+	if err != nil {
+		t.Fatalf("chunked 5 MiB+1 dropped POST failed: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, respChunkedDrop.Body)
+	_ = respChunkedDrop.Body.Close()
+	if respChunkedDrop.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected chunked 5 MiB+1 non-mocked POST under 100%% drop to return 502, got %d", respChunkedDrop.StatusCode)
+	}
+	upstreamMu.Lock()
+	hitsChunkedDrop := upstreamHits
+	upstreamMu.Unlock()
+	if hitsChunkedDrop != 0 {
+		t.Fatalf("expected dropped chunked 5 MiB+1 POST not to invoke upstream handler, got %d hits", hitsChunkedDrop)
+	}
+
+	// 3c. Direct StreamRequestModifier fallback still fails when Requestheaders was bypassed
+	fChunkedMock := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Stream:    true,
+		Request:   &mitmproxy.Request{Method: http.MethodPost, URL: uploadURL, Header: make(http.Header)},
+	}
+	rChunked := addon.StreamRequestModifier(fChunkedMock, bytes.NewReader([]byte("chunked payload")))
+	if _, rerr := io.ReadAll(rChunked); rerr == nil {
+		t.Fatalf("expected chunked streaming upload under 100%% drop to fail even when URL matches a Mock rule")
+	}
+}
+
+func TestThrottleBufferedUploadHonorsSharedBandwidthBucket(t *testing.T) {
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:         true,
+		Preset:          "custom",
+		UploadKbps:      32,
+		SharedBandwidth: true,
+	})
+
+	u, _ := url.Parse("https://api.example.com/v1/buffered-upload")
+	body := bytes.Repeat([]byte("u"), 16*1024) // 16 KiB each; 2 concurrent = 32 KiB -> ~1.0s at 32 KiB/s shared
+
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f := &mitmproxy.Flow{
+				Id:        uuid.New(),
+				StartTime: time.Now(),
+				Stream:    false,
+				Request: &mitmproxy.Request{
+					Method: http.MethodPost,
+					URL:    u,
+					Header: make(http.Header),
+					Body:   body,
+				},
+			}
+			addon.Request(f)
+		}()
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+	if elapsed < 800*time.Millisecond {
+		t.Fatalf("expected 2 concurrent 16 KiB buffered uploads sharing 32 KiB/s to take >=800ms, took %v", elapsed)
+	}
+}
+
+func TestThrottleCanceledBufferedUploadDoesNotHoardSharedBandwidth(t *testing.T) {
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:         true,
+		Preset:          "custom",
+		UploadKbps:      64,
+		SharedBandwidth: true,
+	})
+
+	u, _ := url.Parse("https://api.example.com/v1/cancel-buffered-upload")
+	bigBody := bytes.Repeat([]byte("a"), 64*1024) // 64 KiB -> 1.0s at 64 KiB/s
+	smallBody := bytes.Repeat([]byte("b"), 1024)  // 1 KiB -> ~16ms at 64 KiB/s
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		cancel()
+	}()
+	bucket := srv.Throttle().GetBucket("up", "local", 64*1024)
+	if paceBufferedUpload(ctx, nil, len(bigBody), 64*1024, bucket) {
+		t.Fatalf("expected 64 KiB buffered upload to abort on cancel")
+	}
+
+	// Immediately follow with a 1 KiB buffered upload on the same shared bucket.
+	// If the canceled 64 KiB request had pre-reserved the entire 1s upfront, this
+	// would stall for ~800ms instead of completing in ~16ms.
+	start := time.Now()
+	fSmall := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Stream:    false,
+		Request: &mitmproxy.Request{
+			Method: http.MethodPost,
+			URL:    u,
+			Header: make(http.Header),
+			Body:   smallBody,
+		},
+	}
+	addon.Request(fSmall)
+	smallElapsed := time.Since(start)
+	if smallElapsed > 200*time.Millisecond {
+		t.Fatalf("expected 1 KiB upload after canceled 64 KiB upload to finish quickly (<200ms), took %v", smallElapsed)
+	}
+}
+
+func TestThrottleProfileSwitchDuringDelayDoesNotDropOrPolluteNewStats(t *testing.T) {
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+
+	// Start with delay + 100% drop
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "custom",
+		MinDelayMs:  2000,
+		MaxDelayMs:  2000,
+		DropRatePct: 100,
+		DropMode:    "drop",
+	})
+
+	u, _ := url.Parse("https://api.example.com/v1/switch-test")
+	f := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Request:   &mitmproxy.Request{Method: http.MethodGet, URL: u, Header: make(http.Header)},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		addon.Request(f)
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	// Switch to a DIFFERENT enabled profile (download cap only, 0% drop)
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:      true,
+		Preset:       "custom",
+		DownloadKbps: 200,
+		DropRatePct:  0,
+	})
+
+	select {
+	case <-done:
+	case <-time.After(1 * time.Second):
+		t.Fatalf("expected waiting request to wake promptly on profile switch")
+	}
+
+	if f.Response != nil {
+		t.Fatalf("expected request woken by profile switch not to be dropped by stale profile, got status=%d", f.Response.StatusCode)
+	}
+	stats := srv.Throttle().Stats()
+	if stats.Matched != 0 || stats.Dropped != 0 {
+		t.Fatalf("expected new profile stats to remain matched=0 dropped=0, got %+v", stats)
+	}
+
+	// Same verification for StreamRequestModifier (chunked upload path)
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "custom",
+		MinDelayMs:  2000,
+		MaxDelayMs:  2000,
+		DropRatePct: 100,
+		DropMode:    "drop",
+	})
+	fStream := &mitmproxy.Flow{
+		Id:        uuid.New(),
+		StartTime: time.Now(),
+		Stream:    true,
+		Request:   &mitmproxy.Request{Method: http.MethodPost, URL: u, Header: make(http.Header)},
+	}
+	origReader := bytes.NewReader([]byte("stream-body"))
+	resCh := make(chan io.Reader, 1)
+	go func() {
+		resCh <- addon.StreamRequestModifier(fStream, origReader)
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:      true,
+		Preset:       "custom",
+		DownloadKbps: 200,
+		DropRatePct:  0,
+	})
+
+	var gotReader io.Reader
+	select {
+	case gotReader = <-resCh:
+	case <-time.After(1 * time.Second):
+		t.Fatalf("expected waiting StreamRequestModifier to wake promptly on profile switch")
+	}
+	if out, rerr := io.ReadAll(gotReader); rerr != nil || string(out) != "stream-body" {
+		t.Fatalf("expected stream reader to proceed unblocked after profile switch, got out=%q err=%v", string(out), rerr)
+	}
+	stats2 := srv.Throttle().Stats()
+	if stats2.Matched != 0 || stats2.Dropped != 0 {
+		t.Fatalf("expected new profile stats after stream switch to remain matched=0 dropped=0, got %+v", stats2)
+	}
+}
+
+func TestThrottleChunkedBlackholeExitsPromptlyOnClientDisconnect(t *testing.T) {
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:     true,
+		Preset:      "custom",
+		DropRatePct: 100,
+		DropMode:    "blackhole",
+	})
+
+	upLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})}
+	go func() { _ = upSrv.Serve(upLn) }()
+	defer upSrv.Close()
+
+	tmpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyPort := tmpLn.Addr().(*net.TCPAddr).Port
+	_ = tmpLn.Close()
+
+	if err := srv.Start(proxyPort); err != nil {
+		t.Fatalf("start proxy: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	transport := &http.Transport{
+		Proxy:             http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(proxyPort)}),
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   200 * time.Millisecond,
+	}
+
+	// Send a small HTTP/1.1 chunked POST (ContentLength = -1).
+	chunkedReader := struct{ io.Reader }{bytes.NewReader([]byte(`{"hello":"blackhole"}`))}
+	req, _ := http.NewRequest(http.MethodPost, "http://"+upLn.Addr().String()+"/v1/chunked-bh", io.NopCloser(chunkedReader))
+	req.ContentLength = -1
+
+	_, reqErr := client.Do(req)
+	if reqErr == nil {
+		t.Fatalf("expected client to time out against blackhole throttle")
+	}
+
+	// Proxy handler must detect the client disconnect and record the Blackhole Timeout
+	// session promptly (well before any throttle change or 10-minute safety timeout).
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	foundBlackhole := false
+	for time.Now().Before(deadline) {
+		for _, s := range srv.Sessions().GetAll("", 50) {
+			if s.MatchedRule == "Throttle (Blackhole)" && s.StatusCode == 499 {
+				foundBlackhole = true
+				break
+			}
+		}
+		if foundBlackhole {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !foundBlackhole {
+		t.Fatalf("expected blackhole handler for chunked POST to exit promptly after client disconnect")
+	}
+}
+
+func TestThrottleDisablingBlackholeResumesUploads(t *testing.T) {
+	srv, err := NewServer(Config{StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := make(chan []byte, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read upstream body: %v", err)
+		}
+		bodies <- body
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer upstream.Close()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	if err := srv.Start(port); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	transport := &http.Transport{Proxy: http.ProxyURL(&url.URL{
+		Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+	})}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	for _, tc := range []struct {
+		name     string
+		payload  []byte
+		inFlight bool
+	}{
+		{name: "large upload", payload: bytes.Repeat([]byte{'a'}, int(proxyStreamLargeBodiesBytes)+1)},
+		{name: "in-flight chunked upload", payload: []byte("buffered prefix and live suffix"), inFlight: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv.Throttle().Set(ThrottleProfile{Enabled: true, DropRatePct: 100, DropMode: "blackhole"})
+			var body io.Reader = bytes.NewReader(tc.payload)
+			var writer *io.PipeWriter
+			if tc.inFlight {
+				reader, pipeWriter := io.Pipe()
+				defer reader.Close()
+				defer pipeWriter.Close()
+				body, writer = reader, pipeWriter
+			}
+			req, err := http.NewRequest(http.MethodPost, upstream.URL, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			type result struct {
+				status int
+				err    error
+			}
+			done := make(chan result, 1)
+			go func() {
+				resp, err := client.Do(req)
+				if err != nil {
+					done <- result{err: err}
+					return
+				}
+				resp.Body.Close()
+				done <- result{status: resp.StatusCode}
+			}()
+			middle := len(tc.payload) / 2
+			if writer != nil {
+				if _, err := writer.Write(tc.payload[:middle]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deadline := time.Now().Add(time.Second)
+			for srv.Throttle().Stats().Dropped == 0 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if srv.Throttle().Stats().Dropped != 1 {
+				t.Fatal("upload did not enter blackhole mode")
+			}
+			srv.Throttle().Set(ThrottleProfile{})
+			if writer != nil {
+				if _, err := writer.Write(tc.payload[middle:]); err != nil {
+					t.Fatal(err)
+				}
+				writer.Close()
+			}
+			got := <-done
+			if got.err != nil || got.status != http.StatusAccepted {
+				t.Fatalf("resumed upload: status=%d error=%v", got.status, got.err)
+			}
+			if received := <-bodies; !bytes.Equal(received, tc.payload) {
+				t.Fatalf("upstream body differs from original payload: got %d bytes, want %d", len(received), len(tc.payload))
+			}
+		})
+	}
+}
+
+func TestThrottleWebSocketHandshakeDoesNotLeakHeaderThrottleMarker(t *testing.T) {
+	srv, err := NewServer(Config{Port: 0, StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := &proxyAddon{server: srv}
+	srv.Throttle().Set(ThrottleProfile{
+		Enabled:    true,
+		Preset:     "custom",
+		MinDelayMs: 5,
+		MaxDelayMs: 5,
+	})
+
+	wsURL, _ := url.Parse("https://ws.example.com/live")
+	for i := 0; i < 3; i++ {
+		hdr := make(http.Header)
+		hdr.Set("Connection", "Upgrade")
+		hdr.Set("Upgrade", "websocket")
+		f := &mitmproxy.Flow{
+			Id:        uuid.New(),
+			StartTime: time.Now(),
+			Request: &mitmproxy.Request{
+				Method: http.MethodGet,
+				URL:    wsURL,
+				Header: hdr,
+			},
+		}
+		addon.Requestheaders(f)
+		if f.Response != nil {
+			t.Fatalf("expected WS handshake #%d to proceed without synthetic response", i)
+		}
+	}
+
+	leaked := 0
+	addon.headerThrottled.Range(func(_, _ any) bool {
+		leaked++
+		return true
+	})
+	if leaked != 0 {
+		t.Fatalf("expected 0 leaked headerThrottled markers after 3 WS handshakes, got %d", leaked)
 	}
 }

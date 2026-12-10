@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -70,8 +71,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _throttleBusy = false;
   bool _restartingForegroundApp = false;
   Timer? _flashDropTimer;
+  Timer? _flashDropRetryTimer;
   int _flashDropRemainingSec = 0;
   ProxyThrottleProfile? _flashDropRestoreProfile;
+  ProxyThrottleProfile? _unconfirmedFlashDropProfile;
+  bool _flashDropRestoring = false;
+  int _flashDropGeneration = 0;
   Map<String, String> _deviceProxies = {};
   SystemProxyStatus? _sysProxyStatus;
   bool _sysProxyBusy = false;
@@ -184,7 +189,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   @override
   void dispose() {
     _deactivated = true;
+    _flashDropGeneration++;
     _flashDropTimer?.cancel();
+    _flashDropRetryTimer?.cancel();
     _wsFlushTimer?.cancel();
     _wsSub?.cancel();
     _wsChannel?.sink.close();
@@ -426,61 +433,132 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     );
   }
 
+  bool get _hasPendingFlashDrop =>
+      _flashDropRemainingSec > 0 ||
+      _flashDropRestoreProfile != null ||
+      _flashDropRestoring ||
+      _flashDropRetryTimer != null;
+
   void _cancelFlashDropTimerOnly() {
+    _flashDropGeneration++;
     _flashDropTimer?.cancel();
     _flashDropTimer = null;
+    _flashDropRetryTimer?.cancel();
+    _flashDropRetryTimer = null;
     _flashDropRemainingSec = 0;
     _flashDropRestoreProfile = null;
+    _unconfirmedFlashDropProfile = null;
+    _flashDropRestoring = false;
   }
 
   Future<void> _startFlashDrop(int seconds) async {
     if (_throttleBusy || seconds <= 0) return;
+    final alreadyPending = _hasPendingFlashDrop;
     final restoreProfile = _flashDropRestoreProfile ?? _throttle;
-    _flashDropTimer?.cancel();
-    setState(() {
-      _flashDropRestoreProfile = restoreProfile;
-      _flashDropRemainingSec = seconds;
-    });
     final offline = ProxyThrottleProfile.forPreset(
       'offline',
       targetClientId: _throttle.targetClientId,
       hostPattern: _throttle.hostPattern,
       hostMode: _throttle.hostMode,
     );
+    final saveTime = Stopwatch()..start();
     final ok = await _saveThrottleProfile(
       offline,
       clearFlashDrop: false,
       showToast: false,
     );
-    if (!ok || !mounted) {
-      setState(_cancelFlashDropTimerOnly);
+    // A failed extension keeps the existing deadline. For a new flash,
+    // keep recovery scheduled even if the backend acknowledgement was lost.
+    if (!mounted || (!ok && alreadyPending)) {
+      return;
+    }
+    _flashDropGeneration++;
+    final gen = _flashDropGeneration;
+    _flashDropTimer?.cancel();
+    _flashDropTimer = null;
+    _flashDropRetryTimer?.cancel();
+    _flashDropRetryTimer = null;
+    final remaining = ok ? seconds : seconds - saveTime.elapsed.inSeconds;
+    setState(() {
+      _flashDropRestoreProfile = restoreProfile;
+      _unconfirmedFlashDropProfile = ok ? null : offline;
+      _flashDropRemainingSec = remaining > 0 ? remaining : 0;
+      _flashDropRestoring = false;
+    });
+    if (remaining <= 0) {
+      await _finishFlashDrop(gen: gen);
       return;
     }
     _flashDropTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) {
+      if (!mounted || gen != _flashDropGeneration) {
         timer.cancel();
         return;
       }
       if (_flashDropRemainingSec <= 1) {
         timer.cancel();
-        _finishFlashDrop();
+        _flashDropTimer = null;
+        _finishFlashDrop(gen: gen);
       } else {
         setState(() => _flashDropRemainingSec--);
       }
     });
   }
 
-  Future<void> _finishFlashDrop() async {
-    final prev = _flashDropRestoreProfile ?? const ProxyThrottleProfile();
-    setState(_cancelFlashDropTimerOnly);
+  Future<void> _finishFlashDrop({int? gen, int retryAttempt = 0}) async {
+    final targetGen = gen ?? _flashDropGeneration;
+    if (!mounted || targetGen != _flashDropGeneration) return;
+    if (_flashDropRestoring) return;
+
+    final prev = _flashDropRestoreProfile;
+    if (prev == null) {
+      setState(_cancelFlashDropTimerOnly);
+      return;
+    }
+
+    _flashDropTimer?.cancel();
+    _flashDropTimer = null;
+    _flashDropRetryTimer?.cancel();
+    _flashDropRetryTimer = null;
+
+    if (_throttleBusy) {
+      _flashDropRetryTimer = Timer(const Duration(milliseconds: 500), () {
+        _finishFlashDrop(gen: targetGen, retryAttempt: retryAttempt);
+      });
+      return;
+    }
+
+    setState(() {
+      _flashDropRemainingSec = 0;
+      _flashDropRestoring = true;
+    });
+
+    final unconfirmedProfile = _unconfirmedFlashDropProfile;
     final ok = await _saveThrottleProfile(
       prev,
       clearFlashDrop: false,
       showToast: false,
+      onlyIfCurrent: unconfirmedProfile,
     );
-    if (ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('networkProxy.throttleFlashDropRestored'))),
+    if (!mounted || targetGen != _flashDropGeneration) return;
+
+    if (ok) {
+      setState(_cancelFlashDropTimerOnly);
+      if (unconfirmedProfile == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('networkProxy.throttleFlashDropRestored'))),
+        );
+      }
+      return;
+    }
+
+    // Restoration API failed — preserve _flashDropRestoreProfile and retry
+    // with bounded backoff so transient errors do not leave the proxy offline.
+    setState(() => _flashDropRestoring = false);
+    const retryDelaysSec = [1, 2, 3, 5, 5, 5];
+    if (retryAttempt < retryDelaysSec.length) {
+      _flashDropRetryTimer = Timer(
+        Duration(seconds: retryDelaysSec[retryAttempt]),
+        () => _finishFlashDrop(gen: targetGen, retryAttempt: retryAttempt + 1),
       );
     }
   }
@@ -489,15 +567,27 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     ProxyThrottleProfile profile, {
     bool clearFlashDrop = true,
     bool showToast = true,
+    ProxyThrottleProfile? onlyIfCurrent,
   }) async {
-    if (clearFlashDrop && _flashDropRemainingSec > 0) {
-      _cancelFlashDropTimerOnly();
-    }
     setState(() => _throttleBusy = true);
     try {
+      if (onlyIfCurrent != null) {
+        final status = await _api.getProxyStatus();
+        if (!mounted) return false;
+        if (!mapEquals(status.throttle.toJson(), onlyIfCurrent.toJson())) {
+          setState(() {
+            _throttle = status.throttle;
+            _throttleStats = status.throttleStats;
+          });
+          return true;
+        }
+      }
       final saved = await _api.setProxyThrottle(profile);
       if (!mounted) return false;
       setState(() {
+        if (clearFlashDrop && _hasPendingFlashDrop) {
+          _cancelFlashDropTimerOnly();
+        }
         _throttle = saved;
         _throttleStats = const ProxyThrottleStats();
       });
@@ -4963,6 +5053,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 _sessions,
                 passthroughHosts: _passthroughHosts,
                 dismissedPinningHosts: _dismissedPinningHosts,
+                clientFilter: _clientFilter,
               );
               if (!diag.shouldWarn) return const SizedBox.shrink();
               if (diag.kind == TunnelDiagnosticKind.caUntrusted &&

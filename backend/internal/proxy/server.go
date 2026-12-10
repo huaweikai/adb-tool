@@ -635,7 +635,28 @@ func (s *Server) stopLocked() error {
 // proxyAddon is the event hook plugin for go-mitmproxy.
 type proxyAddon struct {
 	mitmproxy.BaseAddon
-	server *Server
+	server          *Server
+	headerThrottled sync.Map // map[uuid.UUID]struct{} for flows whose delay/drop already ran in Requestheaders
+}
+
+func (a *proxyAddon) markHeaderThrottled(f *mitmproxy.Flow) {
+	if f != nil {
+		a.headerThrottled.Store(f.Id, struct{}{})
+	}
+}
+
+func (a *proxyAddon) consumeHeaderThrottled(f *mitmproxy.Flow) bool {
+	if f == nil {
+		return false
+	}
+	_, loaded := a.headerThrottled.LoadAndDelete(f.Id)
+	return loaded
+}
+
+func (a *proxyAddon) clearHeaderThrottled(f *mitmproxy.Flow) {
+	if f != nil {
+		a.headerThrottled.Delete(f.Id)
+	}
 }
 
 // AccessProxyServer intercepts direct requests made to the proxy's IP:port (e.g. from browser).
@@ -690,19 +711,29 @@ func (a *proxyAddon) Requestheaders(f *mitmproxy.Flow) {
 		f.Response = a.handleMitmLanding(f)
 		return
 	}
+	// Large uploads (>= StreamLargeBodies), unknown-length chunked uploads
+	// (ContentLength < 0, which may exceed StreamLargeBodies and skip Addon.Request()),
+	// and WebSocket upgrade handshakes must execute per-URL fault/mock rules and
+	// weak-network drop/delay BEFORE go-mitmproxy dials the upstream server.
+	raw := f.Request.Raw()
+	isLargeOrChunked := raw != nil && (raw.ContentLength >= proxyStreamLargeBodiesBytes || raw.ContentLength < 0)
+	earlyIntercept := isWebSocketUpgrade(f) || isLargeOrChunked
+	if earlyIntercept {
+		if a.applyRequestBlockingRule(f) {
+			return
+		}
+	}
 	// When global weak-network throttling is active, use go-mitmproxy's pooled
 	// upstream client so upstream idle timeouts or transient disconnects during
 	// long delays automatically redial instead of failing on a closed pinned ServerConn.
-	if tp, abortCh, _, ok := a.matchThrottle(f); ok {
+	if tp, abortCh, clientID, ok := a.matchThrottle(f); ok {
 		f.UseSeparateClient = true
-		// Large uploads (>= StreamLargeBodies) and WebSocket upgrade handshakes
-		// skip Addon.Request() in go-mitmproxy. Apply delay / drop / blackhole here
-		// unless a per-URL fault/mock rule takes precedence.
-		raw := f.Request.Raw()
-		isLargeUpload := raw != nil && raw.ContentLength >= proxyStreamLargeBodiesBytes
-		if isWebSocketUpgrade(f) || isLargeUpload {
-			if !a.hasRequestBlockingRule(f) {
-				a.applyThrottleRequest(f, tp, abortCh, false)
+		if earlyIntercept {
+			a.applyThrottleRequest(f, tp, abortCh, clientID, false)
+			// WebSocket/WSS upgrade handshakes never invoke Addon.Request() or
+			// StreamRequestModifier(), so only mark non-WS flows to avoid leaking entries.
+			if f.Response == nil && !isWebSocketUpgrade(f) {
+				a.markHeaderThrottled(f)
 			}
 		}
 	}
@@ -753,71 +784,266 @@ func (a *proxyAddon) matchThrottle(f *mitmproxy.Flow) (ThrottleProfile, <-chan s
 	return tp, abortCh, clientID, true
 }
 
-func (a *proxyAddon) hasRequestBlockingRule(f *mitmproxy.Flow) bool {
+func (a *proxyAddon) applyRequestBlockingRule(f *mitmproxy.Flow) bool {
 	if a.server == nil || a.server.ruleStore == nil || f == nil || f.Request == nil || f.Request.URL == nil {
 		return false
 	}
 	fullURL := f.Request.URL.String()
+
+	// Check request-blocking fault rules ("drop" or "timeout") first.
 	for _, faultRule := range a.server.ruleStore.MatchAllByActions(f.Request.Method, fullURL, "fault") {
 		ft := strings.ToLower(strings.TrimSpace(faultRule.FaultType))
-		if ft == "drop" || ft == "timeout" {
+		if ft != "drop" && ft != "timeout" {
+			continue
+		}
+		applyArtificialDelay(faultRule.DelayMs)
+
+		header := make(http.Header)
+		header.Set("X-Mocked-By", "ADB-Tool-Proxy")
+		header.Set("Content-Type", "application/json; charset=utf-8")
+
+		if ft == "drop" {
+			bodyBytes := []byte(`{"error":"connection dropped by ADB Tool fault rule"}`)
+			header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+			f.Response = &mitmproxy.Response{
+				StatusCode: http.StatusBadGateway,
+				Header:     header,
+				Body:       bodyBytes,
+			}
+			sess := a.flowToSession(f, true, faultRule.Name)
+			sess.StatusText = "Fault Dropped"
+			a.server.sessionBuf.Add(sess)
 			return true
 		}
+
+		// ft == "timeout"
+		bodyBytes := []byte(`{"error":"simulated gateway timeout by ADB Tool fault rule"}`)
+		header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+		f.Response = &mitmproxy.Response{
+			StatusCode: http.StatusGatewayTimeout,
+			Header:     header,
+			Body:       bodyBytes,
+		}
+		sess := a.flowToSession(f, true, faultRule.Name)
+		sess.StatusText = "Fault Timeout"
+		a.server.sessionBuf.Add(sess)
+		return true
 	}
-	return a.server.ruleStore.MatchByActions(f.Request.Method, fullURL, "mock") != nil
+
+	matchedRule := a.server.ruleStore.MatchByActions(f.Request.Method, fullURL, "mock")
+	if matchedRule != nil {
+		applyArtificialDelay(matchedRule.DelayMs)
+
+		header := make(http.Header)
+		for k, v := range matchedRule.MockHeaders {
+			lowerKey := strings.ToLower(strings.TrimSpace(k))
+			if lowerKey == "content-encoding" || lowerKey == "transfer-encoding" || lowerKey == "content-length" {
+				continue
+			}
+			header.Set(k, v)
+		}
+		header.Set("X-Mocked-By", "ADB-Tool-Proxy")
+		bodyBytes := []byte(matchedRule.MockBody)
+		header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+		if header.Get("Content-Type") == "" {
+			header.Set("Content-Type", "application/json; charset=utf-8")
+		}
+
+		statusCode := matchedRule.MockStatus
+		if statusCode <= 0 {
+			statusCode = http.StatusOK
+		}
+		f.Response = &mitmproxy.Response{
+			StatusCode: statusCode,
+			Header:     header,
+			Body:       bodyBytes,
+		}
+
+		// Record and broadcast mocked session
+		sess := a.flowToSession(f, true, matchedRule.Name)
+		a.server.sessionBuf.Add(sess)
+		return true
+	}
+
+	return false
+}
+
+func (a *proxyAddon) recordThrottleCanceled(f *mitmproxy.Flow) {
+	header := make(http.Header)
+	header.Set("X-Mocked-By", "ADB-Tool-Proxy")
+	f.Response = &mitmproxy.Response{
+		StatusCode: 499,
+		Header:     header,
+		Body:       []byte(`{"error":"request canceled while waiting in weak-network delay"}`),
+	}
+	sess := a.flowToSession(f, false, "Throttle (Canceled)")
+	sess.StatusText = "Client Canceled"
+	a.server.sessionBuf.Add(sess)
+}
+
+// hangBlackholeRequest holds a dropped request silently until the client disconnects,
+// the safety bound elapses, or throttling is disabled/changed (abortCh closes).
+// When called before go-mitmproxy reads the request body (beforeBodyRead == true, e.g.
+// in Requestheaders for chunked/large uploads), net/http has not started its background
+// EOF reader yet; draining raw.Body here allows immediate detection of client disconnects
+// instead of hanging until the 10-minute safety timeout.
+func hangBlackholeRequest(
+	f *mitmproxy.Flow,
+	abortCh <-chan struct{},
+	beforeBodyRead bool,
+) (proceed bool, closeConn bool) {
+	ctx := flowContext(f)
+	if !beforeBodyRead || f == nil || f.Request == nil || isWebSocketUpgrade(f) {
+		return hangUntilCancelOrAbort(ctx, abortCh), false
+	}
+	raw := f.Request.Raw()
+	if raw == nil || raw.Body == nil || raw.Body == http.NoBody {
+		return hangUntilCancelOrAbort(ctx, abortCh), false
+	}
+	if isAbortClosed(abortCh) {
+		return true, false
+	}
+
+	// Retain consumed bytes without growing memory with the upload size. Only
+	// the body reader goroutine touches the file until it hands it back to us.
+	file, err := os.CreateTemp("", "adb-tool-blackhole-*")
+	if err != nil {
+		return hangUntilCancelOrAbort(ctx, abortCh), true
+	}
+	origBody := raw.Body
+	drainDone := make(chan struct{})
+	stop := make(chan struct{})
+	var bodyErr error
+	defer func() {
+		if !proceed {
+			close(stop)
+		}
+	}()
+
+	flowDone := f.Done()
+	go func() {
+		defer os.Remove(file.Name())
+		defer file.Close()
+		_, bodyErr = io.Copy(file, blackholeUploadReader{origBody, abortCh, stop})
+		close(drainDone)
+		select {
+		case <-stop:
+		case <-flowDone:
+		}
+	}()
+
+	timer := time.NewTimer(time.Duration(maxThrottleSleepMs) * time.Millisecond)
+	defer timer.Stop()
+
+	// Wait for release and for the background reader to relinquish the body.
+	// After release it stops at the next read boundary, even on a partial upload.
+	drain := (<-chan struct{})(drainDone)
+	release := abortCh
+	released := false
+	for drain != nil || !released {
+		select {
+		case <-ctx.Done():
+			return false, true
+		case <-timer.C:
+			return false, true
+		case <-drain:
+			if bodyErr != nil {
+				return false, true
+			}
+			drain = nil
+		case <-release:
+			release = nil
+			released = true
+		}
+	}
+	if ctx.Err() != nil {
+		return false, true
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return false, true
+	}
+	raw.Body = io.NopCloser(io.MultiReader(file, origBody))
+	return true, false
+}
+
+type blackholeUploadReader struct {
+	reader  io.Reader
+	release <-chan struct{}
+	stop    <-chan struct{}
+}
+
+func (r blackholeUploadReader) Read(p []byte) (int, error) {
+	select {
+	case <-r.release:
+		return 0, io.EOF
+	case <-r.stop:
+		return 0, io.EOF
+	default:
+		return r.reader.Read(p)
+	}
 }
 
 func (a *proxyAddon) applyThrottleRequest(
 	f *mitmproxy.Flow,
 	tp ThrottleProfile,
 	abortCh <-chan struct{},
+	clientID string,
 	includeBufferedUpload bool,
 ) {
+	if isAbortClosed(abortCh) {
+		return
+	}
 	if a.server != nil && a.server.throttleStore != nil {
-		a.server.throttleStore.RecordMatch()
+		a.server.throttleStore.RecordMatchIfCurrent(abortCh)
 	}
 	delayMs := tp.SampleDelayMs(nil)
-	// For buffered POST/PUT requests (!f.Stream), pace upload bandwidth here
-	// instead of wrapping reqBody in StreamRequestModifier, so Go keeps the
-	// exact Content-Length from *bytes.Reader without switching to chunked TE.
-	if includeBufferedUpload && !f.Stream && tp.UploadKbps > 0 && len(f.Request.Body) > 0 {
-		uploadDelayMs := int(int64(len(f.Request.Body)) * 1000 / (int64(tp.UploadKbps) * 1024))
-		delayMs += uploadDelayMs
-	}
 	if delayMs > 0 {
 		if !sleepWithContextOrAbort(flowContext(f), abortCh, delayMs) {
 			// Short-circuit with a synthetic response so go-mitmproxy does NOT
 			// continue forwarding a canceled request to a closed connection.
-			header := make(http.Header)
-			header.Set("X-Mocked-By", "ADB-Tool-Proxy")
-			f.Response = &mitmproxy.Response{
-				StatusCode: 499,
-				Header:     header,
-				Body:       []byte(`{"error":"request canceled while waiting in weak-network delay"}`),
-			}
-			sess := a.flowToSession(f, false, "Throttle (Canceled)")
-			sess.StatusText = "Client Canceled"
-			a.server.sessionBuf.Add(sess)
+			a.recordThrottleCanceled(f)
 			return
 		}
-		// If user turned throttling OFF while this request was sleeping, let it proceed normally.
-		if a.server != nil && a.server.throttleStore != nil && !a.server.throttleStore.Get().Enabled {
+		// If the user disabled or switched throttle profile while waiting,
+		// do not apply the stale profile's upload pacing or drop rules.
+		if isAbortClosed(abortCh) {
 			return
 		}
 	}
+	// For buffered POST/PUT requests (!f.Stream), pace upload bandwidth here
+	// instead of wrapping reqBody in StreamRequestModifier, so Go keeps the
+	// exact Content-Length from *bytes.Reader without switching to chunked TE.
+	// Pace incrementally in ~50ms slices so canceled uploads do not hoard
+	// shared bandwidth from subsequent requests.
+	if includeBufferedUpload && !f.Stream && tp.UploadKbps > 0 && len(f.Request.Body) > 0 {
+		if !a.applyBufferedUploadPacing(f, tp, abortCh, clientID) {
+			return
+		}
+		if isAbortClosed(abortCh) {
+			return
+		}
+	}
+	if isAbortClosed(abortCh) {
+		return
+	}
 	if tp.ShouldDrop(nil) {
 		if a.server != nil && a.server.throttleStore != nil {
-			a.server.throttleStore.RecordDrop()
+			a.server.throttleStore.RecordDropIfCurrent(abortCh)
 		}
 		if tp.DropMode == "blackhole" {
 			// Hold silently until the client hits its own readTimeout / closes the socket,
 			// or release immediately if the user disables/changes throttling.
-			if hangUntilCancelOrAbort(flowContext(f), abortCh) {
+			// When !includeBufferedUpload we are in Requestheaders before body read.
+			proceed, closeConn := hangBlackholeRequest(f, abortCh, !includeBufferedUpload)
+			if proceed {
 				return
 			}
 			header := make(http.Header)
 			header.Set("X-Mocked-By", "ADB-Tool-Proxy")
 			header.Set("Content-Type", "application/json; charset=utf-8")
+			if closeConn {
+				header.Set("Connection", "close")
+			}
 			bodyBytes := []byte(`{"error":"request timed out silently in ADB Tool blackhole throttle"}`)
 			header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
 			f.Response = &mitmproxy.Response{
@@ -863,8 +1089,30 @@ func (a *proxyAddon) applyThrottleRequest(
 	}
 }
 
+func (a *proxyAddon) applyBufferedUploadPacing(
+	f *mitmproxy.Flow,
+	tp ThrottleProfile,
+	abortCh <-chan struct{},
+	clientID string,
+) bool {
+	if f == nil || f.Stream || tp.UploadKbps <= 0 || len(f.Request.Body) == 0 {
+		return true
+	}
+	bps := int64(tp.UploadKbps) * 1024
+	var bucket *bandwidthBucket
+	if tp.SharedBandwidth && a.server != nil && a.server.throttleStore != nil {
+		bucket = a.server.throttleStore.GetBucket("up", clientID, bps)
+	}
+	if !paceBufferedUpload(flowContext(f), abortCh, len(f.Request.Body), bps, bucket) {
+		a.recordThrottleCanceled(f)
+		return false
+	}
+	return true
+}
+
 // Request handles intercepted requests, matching Fault and Mock rules.
 func (a *proxyAddon) Request(f *mitmproxy.Flow) {
+	alreadyThrottled := a.consumeHeaderThrottled(f)
 	if f.Response != nil {
 		return
 	}
@@ -875,87 +1123,20 @@ func (a *proxyAddon) Request(f *mitmproxy.Flow) {
 		return
 	}
 
-	fullURL := f.Request.URL.String()
-
-	// Check request-blocking fault rules ("drop" or "timeout") first.
-	for _, faultRule := range a.server.ruleStore.MatchAllByActions(f.Request.Method, fullURL, "fault") {
-		ft := strings.ToLower(strings.TrimSpace(faultRule.FaultType))
-		if ft != "drop" && ft != "timeout" {
-			continue
-		}
-		applyArtificialDelay(faultRule.DelayMs)
-
-		header := make(http.Header)
-		header.Set("X-Mocked-By", "ADB-Tool-Proxy")
-		header.Set("Content-Type", "application/json; charset=utf-8")
-
-		if ft == "drop" {
-			bodyBytes := []byte(`{"error":"connection dropped by ADB Tool fault rule"}`)
-			header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
-			f.Response = &mitmproxy.Response{
-				StatusCode: http.StatusBadGateway,
-				Header:     header,
-				Body:       bodyBytes,
-			}
-			sess := a.flowToSession(f, true, faultRule.Name)
-			sess.StatusText = "Fault Dropped"
-			a.server.sessionBuf.Add(sess)
-			return
-		}
-
-		// ft == "timeout"
-		bodyBytes := []byte(`{"error":"simulated gateway timeout by ADB Tool fault rule"}`)
-		header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
-		f.Response = &mitmproxy.Response{
-			StatusCode: http.StatusGatewayTimeout,
-			Header:     header,
-			Body:       bodyBytes,
-		}
-		sess := a.flowToSession(f, true, faultRule.Name)
-		sess.StatusText = "Fault Timeout"
-		a.server.sessionBuf.Add(sess)
-		return
-	}
-
-	matchedRule := a.server.ruleStore.MatchByActions(f.Request.Method, fullURL, "mock")
-	if matchedRule != nil {
-		applyArtificialDelay(matchedRule.DelayMs)
-
-		header := make(http.Header)
-		for k, v := range matchedRule.MockHeaders {
-			lowerKey := strings.ToLower(strings.TrimSpace(k))
-			if lowerKey == "content-encoding" || lowerKey == "transfer-encoding" || lowerKey == "content-length" {
-				continue
-			}
-			header.Set(k, v)
-		}
-		header.Set("X-Mocked-By", "ADB-Tool-Proxy")
-		bodyBytes := []byte(matchedRule.MockBody)
-		header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
-		if header.Get("Content-Type") == "" {
-			header.Set("Content-Type", "application/json; charset=utf-8")
-		}
-
-		statusCode := matchedRule.MockStatus
-		if statusCode <= 0 {
-			statusCode = http.StatusOK
-		}
-		f.Response = &mitmproxy.Response{
-			StatusCode: statusCode,
-			Header:     header,
-			Body:       bodyBytes,
-		}
-
-		// Record and broadcast mocked session
-		sess := a.flowToSession(f, true, matchedRule.Name)
-		a.server.sessionBuf.Add(sess)
+	if a.applyRequestBlockingRule(f) {
 		return
 	}
 
 	// Global weak-network throttle (delay + upload pacing + optional probabilistic drop/timeout).
-	if tp, abortCh, _, ok := a.matchThrottle(f); ok {
+	if tp, abortCh, clientID, ok := a.matchThrottle(f); ok {
 		f.UseSeparateClient = true
-		a.applyThrottleRequest(f, tp, abortCh, true)
+		if alreadyThrottled {
+			// Delay and drop already executed in Requestheaders for a small chunked upload;
+			// only apply buffered upload pacing here.
+			a.applyBufferedUploadPacing(f, tp, abortCh, clientID)
+		} else {
+			a.applyThrottleRequest(f, tp, abortCh, clientID, true)
+		}
 	}
 }
 
@@ -965,28 +1146,33 @@ func (a *proxyAddon) StreamRequestModifier(f *mitmproxy.Flow, in io.Reader) io.R
 	if f == nil || !f.Stream {
 		return in
 	}
+	handledInHeaders := a.consumeHeaderThrottled(f) ||
+		(f.Request != nil && f.Request.Raw() != nil && f.Request.Raw().ContentLength >= proxyStreamLargeBodiesBytes)
 	tp, abortCh, clientID, ok := a.matchThrottle(f)
 	if !ok {
 		return in
 	}
-	// Chunked large uploads (ContentLength < StreamLargeBodies) skipped both Requestheaders
-	// pre-check and Request(); apply delay/drop simulation here so offline/drop still holds.
-	handledInHeaders := f.Request != nil && f.Request.Raw() != nil && f.Request.Raw().ContentLength >= proxyStreamLargeBodiesBytes
-	if !handledInHeaders && !a.hasRequestBlockingRule(f) {
+	if !handledInHeaders {
+		if isAbortClosed(abortCh) {
+			return in
+		}
 		if a.server != nil && a.server.throttleStore != nil {
-			a.server.throttleStore.RecordMatch()
+			a.server.throttleStore.RecordMatchIfCurrent(abortCh)
 		}
 		if delayMs := tp.SampleDelayMs(nil); delayMs > 0 {
 			if !sleepWithContextOrAbort(flowContext(f), abortCh, delayMs) {
 				return failingReader{err: context.Canceled}
 			}
-			if a.server != nil && a.server.throttleStore != nil && !a.server.throttleStore.Get().Enabled {
+			if isAbortClosed(abortCh) {
 				return in
 			}
 		}
+		if isAbortClosed(abortCh) {
+			return in
+		}
 		if tp.ShouldDrop(nil) {
 			if a.server != nil && a.server.throttleStore != nil {
-				a.server.throttleStore.RecordDrop()
+				a.server.throttleStore.RecordDropIfCurrent(abortCh)
 			}
 			if tp.DropMode == "blackhole" {
 				if hangUntilCancelOrAbort(flowContext(f), abortCh) {
@@ -996,6 +1182,9 @@ func (a *proxyAddon) StreamRequestModifier(f *mitmproxy.Flow, in io.Reader) io.R
 			}
 			return failingReader{err: fmt.Errorf("simulated weak-network %s by ADB Tool throttle", tp.DropMode)}
 		}
+	}
+	if isAbortClosed(abortCh) {
+		return in
 	}
 	if tp.UploadKbps > 0 {
 		bps := int64(tp.UploadKbps) * 1024
@@ -1042,6 +1231,7 @@ func (a *proxyAddon) StreamResponseModifier(f *mitmproxy.Flow, in io.Reader) io.
 
 // Response handles responses from upstream servers, matching Rewrite / JSON Patch / Delay rules and recording sessions.
 func (a *proxyAddon) Response(f *mitmproxy.Flow) {
+	a.clearHeaderThrottled(f)
 	if f == nil || f.Response == nil {
 		return
 	}
@@ -1169,6 +1359,7 @@ func (a *proxyAddon) Response(f *mitmproxy.Flow) {
 // Responseheaders records CONNECT tunnel requests and streaming/SSE responses
 // that bypass the Response body hook (e.g. when the client rejects TLS/CA).
 func (a *proxyAddon) Responseheaders(f *mitmproxy.Flow) {
+	a.clearHeaderThrottled(f)
 	if f == nil || f.Request == nil || f.Response == nil {
 		return
 	}
@@ -1209,6 +1400,7 @@ func (a *proxyAddon) Responseheaders(f *mitmproxy.Flow) {
 
 // RequestError records failed upstream requests so users can diagnose proxy/TLS/network issues.
 func (a *proxyAddon) RequestError(f *mitmproxy.Flow, err error) {
+	a.clearHeaderThrottled(f)
 	if f == nil || f.Request == nil {
 		return
 	}
