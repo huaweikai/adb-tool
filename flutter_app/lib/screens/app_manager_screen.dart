@@ -289,8 +289,11 @@ class _AppManagerScreenState extends State<AppManagerScreen>
   }
 
   Future<void> _onDropApk(DropDoneDetails details) async {
-    if (!context.read<DeviceScreenActiveScope>().active) return;
-    if (_installing) return;
+    if (!mounted ||
+        _installing ||
+        !context.read<DeviceScreenActiveScope>().active) {
+      return;
+    }
     final deviceSerial = _selectedSerial;
     if (deviceSerial == null) return;
     final api = context.read<ApiClient>();
@@ -300,6 +303,12 @@ class _AppManagerScreenState extends State<AppManagerScreen>
       final lower = file.name.toLowerCase();
       if (isIos ? !lower.endsWith('.ipa') : !lower.endsWith('.apk')) continue;
       final totalBytes = await file.length();
+      if (!mounted ||
+          _installing ||
+          _selectedSerial != deviceSerial ||
+          !context.read<DeviceScreenActiveScope>().active) {
+        return;
+      }
       final cancelToken = TransferCancelToken();
       try {
         _installCancelToken = cancelToken;

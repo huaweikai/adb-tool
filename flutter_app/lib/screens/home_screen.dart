@@ -186,6 +186,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final DeviceStreamService _deviceStream = DeviceStreamService();
+  late final DeviceProvider _deviceProvider;
   StreamSubscription<AndroidCrashRecord>? _crashToastSub;
 
   final Set<String> _expandedSerials = {};
@@ -209,6 +210,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _deviceProvider = context.read<DeviceProvider>();
     WidgetsBinding.instance.addObserver(this);
     _restoreState();
     _connectDeviceStream();
@@ -345,9 +347,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _connectDeviceStream() {
-    final dp = context.read<DeviceProvider>();
     final api = context.read<ApiClient>();
-    dp.connectDeviceStream(_deviceStream, api);
+    _deviceProvider.connectDeviceStream(_deviceStream, api);
     _deviceStream.connect();
   }
 
@@ -399,8 +400,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void dispose() {
     _crashToastSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    final dp = context.read<DeviceProvider>();
-    dp.disconnectDeviceStream();
+    _deviceProvider.disconnectDeviceStream();
     _deviceStream.dispose();
     _sidebarWidth.dispose();
     super.dispose();
@@ -408,13 +408,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final dp = context.read<DeviceProvider>();
     if (state == AppLifecycleState.paused) {
-      dp.pauseStream();
+      _deviceProvider.pauseStream();
       _deviceStream.pause();
     } else if (state == AppLifecycleState.resumed) {
       // Resume subscription first so it's ready when the WS snapshot arrives.
-      dp.resumeStream();
+      _deviceProvider.resumeStream();
       _deviceStream.resume();
     }
   }

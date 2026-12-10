@@ -11,6 +11,8 @@ import 'package:adb_tool/providers/scrcpy_settings_provider.dart';
 import 'package:adb_tool/providers/test_config_provider.dart';
 import 'package:adb_tool/providers/test_session_provider.dart';
 import 'package:adb_tool/providers/theme_provider.dart';
+import 'package:adb_tool/screens/device_status_screen.dart';
+import 'package:adb_tool/screens/file_browser_screen.dart';
 import 'package:adb_tool/screens/home_screen.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:adb_tool/services/log_stream.dart';
@@ -25,7 +27,13 @@ void main() {
   testWidgets(
       'keeps previously opened workspace pages mounted when switching tabs',
       (tester) async {
+    final previousLanguage = currentLang;
+    final localeProvider = LocaleProvider();
     setLang('en');
+    addTearDown(() {
+      localeProvider.dispose();
+      setLang(previousLanguage);
+    });
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     final api = ApiClient('http://localhost:9876', dio: _FakeDio());
     final deviceProvider = DeviceProvider(db: db);
@@ -67,8 +75,7 @@ void main() {
           Provider<ApiClient>.value(value: api),
           Provider<LogStreamService>.value(value: LogStreamService(deviceProvider)),
           ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
-          ChangeNotifierProvider<LocaleProvider>(
-              create: (_) => LocaleProvider()),
+          ChangeNotifierProvider<LocaleProvider>.value(value: localeProvider),
           ChangeNotifierProvider<DeviceProvider>.value(value: deviceProvider),
           ChangeNotifierProvider<TestConfigProvider>.value(
               value: testConfigProvider),
@@ -100,11 +107,20 @@ void main() {
     await tester.pump();
     expect(find.byType(IndexedStack), findsOneWidget);
     expect(find.text('88%'), findsOneWidget);
+    final statusScreen = find.byType(DeviceStatusScreen, skipOffstage: false);
+    final statusState = tester.state(statusScreen);
+    final statusIndex =
+        tester.widget<IndexedStack>(find.byType(IndexedStack)).index;
 
     await tester.tap(find.text('Files'));
     await tester.pump();
-    expect(find.text('/system'), findsOneWidget);
-    expect(find.text('88%'), findsOneWidget);
+    expect(find.byType(FileBrowserScreen), findsOneWidget);
+    expect(tester.widget<IndexedStack>(find.byType(IndexedStack)).index,
+        isNot(statusIndex));
+    expect(tester.state(statusScreen), same(statusState));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
   });
 }
 

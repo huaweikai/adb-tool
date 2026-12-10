@@ -22,7 +22,7 @@ class _MacDropTargetData {
 
 class _MacDropChannel {
   static const _channel = MethodChannel('mac_drop');
-  static final Map<String, _MacDropTargetData> _targets = {};
+  static final Map<Object, _MacDropTargetData> _targets = {};
   static bool _handlerSet = false;
 
   static void _ensureHandler() {
@@ -32,37 +32,37 @@ class _MacDropChannel {
   }
 
   static Future<dynamic> _handleCall(MethodCall call) async {
-    final targets = Map<String, _MacDropTargetData>.from(_targets);
+    final targetIds = _targets.keys.toList();
     switch (call.method) {
       case 'dragEntered':
-        for (final t in targets.values) {
-          t.onDragEntered?.call();
+        for (final id in targetIds) {
+          _targets[id]?.onDragEntered?.call();
         }
       case 'dragExited':
-        for (final t in targets.values) {
-          t.onDragExited?.call();
+        for (final id in targetIds) {
+          _targets[id]?.onDragExited?.call();
         }
       case 'dragDone':
         final paths = List<String>.from(call.arguments as List);
         final files = paths.map((p) => XFile(p)).toList();
-        for (final t in targets.values) {
-          t.onDragDone?.call(MacDropDoneDetails(files));
+        for (final id in targetIds) {
+          _targets[id]?.onDragDone?.call(MacDropDoneDetails(files));
         }
     }
   }
 
-  static void register(String id, _MacDropTargetData data) {
+  static void register(Object id, _MacDropTargetData data) {
     if (defaultTargetPlatform != TargetPlatform.macOS) return;
     _ensureHandler();
+    final wasEmpty = _targets.isEmpty;
     _targets[id] = data;
-    if (_targets.length == 1) {
+    if (wasEmpty) {
       _channel.invokeMethod('setActive', true);
     }
   }
 
-  static void unregister(String id) {
-    _targets.remove(id);
-    if (_targets.isEmpty) {
+  static void unregister(Object id) {
+    if (_targets.remove(id) != null && _targets.isEmpty) {
       _channel.invokeMethod('setActive', false);
     }
   }
@@ -87,37 +87,46 @@ class MacDropTarget extends StatefulWidget {
 }
 
 class _MacDropTargetState extends State<MacDropTarget> {
-  final String _id = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final Object _id = Object();
+
+  void _register() {
+    _MacDropChannel.register(
+      _id,
+      _MacDropTargetData(
+        onDragEntered: widget.onDragEntered,
+        onDragExited: widget.onDragExited,
+        onDragDone: widget.onDragDone,
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
-    if (defaultTargetPlatform == TargetPlatform.macOS) {
-      _MacDropChannel.register(_id, _MacDropTargetData(
-        onDragEntered: widget.onDragEntered,
-        onDragExited: widget.onDragExited,
-        onDragDone: widget.onDragDone,
-      ));
-    }
+    _register();
   }
 
   @override
   void didUpdateWidget(MacDropTarget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (defaultTargetPlatform == TargetPlatform.macOS) {
-      _MacDropChannel.register(_id, _MacDropTargetData(
-        onDragEntered: widget.onDragEntered,
-        onDragExited: widget.onDragExited,
-        onDragDone: widget.onDragDone,
-      ));
-    }
+    _register();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _register();
+  }
+
+  @override
+  void deactivate() {
+    _MacDropChannel.unregister(_id);
+    super.deactivate();
   }
 
   @override
   void dispose() {
-    if (defaultTargetPlatform == TargetPlatform.macOS) {
-      _MacDropChannel.unregister(_id);
-    }
+    _MacDropChannel.unregister(_id);
     super.dispose();
   }
 

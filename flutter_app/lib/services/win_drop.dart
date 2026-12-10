@@ -22,7 +22,7 @@ class _WinDropTargetData {
 
 class _WinDropChannel {
   static const _channel = MethodChannel('win_drop');
-  static final Map<String, _WinDropTargetData> _targets = {};
+  static final Map<Object, _WinDropTargetData> _targets = {};
   static bool _handlerSet = false;
 
   static void _ensureHandler() {
@@ -32,37 +32,37 @@ class _WinDropChannel {
   }
 
   static Future<dynamic> _handleCall(MethodCall call) async {
-    final targets = Map<String, _WinDropTargetData>.from(_targets);
+    final targetIds = _targets.keys.toList();
     switch (call.method) {
       case 'dragEntered':
-        for (final t in targets.values) {
-          t.onDragEntered?.call();
+        for (final id in targetIds) {
+          _targets[id]?.onDragEntered?.call();
         }
       case 'dragExited':
-        for (final t in targets.values) {
-          t.onDragExited?.call();
+        for (final id in targetIds) {
+          _targets[id]?.onDragExited?.call();
         }
       case 'dragDone':
         final paths = List<String>.from(call.arguments as List);
         final files = paths.map((p) => XFile(p)).toList();
-        for (final t in targets.values) {
-          t.onDragDone?.call(WinDropDoneDetails(files));
+        for (final id in targetIds) {
+          _targets[id]?.onDragDone?.call(WinDropDoneDetails(files));
         }
     }
   }
 
-  static void register(String id, _WinDropTargetData data) {
+  static void register(Object id, _WinDropTargetData data) {
     if (defaultTargetPlatform != TargetPlatform.windows) return;
     _ensureHandler();
+    final wasEmpty = _targets.isEmpty;
     _targets[id] = data;
-    if (_targets.length == 1) {
+    if (wasEmpty) {
       _channel.invokeMethod('setActive', true);
     }
   }
 
-  static void unregister(String id) {
-    _targets.remove(id);
-    if (_targets.isEmpty) {
+  static void unregister(Object id) {
+    if (_targets.remove(id) != null && _targets.isEmpty) {
       _channel.invokeMethod('setActive', false);
     }
   }
@@ -87,37 +87,46 @@ class WinDropTarget extends StatefulWidget {
 }
 
 class _WinDropTargetState extends State<WinDropTarget> {
-  final String _id = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final Object _id = Object();
+
+  void _register() {
+    _WinDropChannel.register(
+      _id,
+      _WinDropTargetData(
+        onDragEntered: widget.onDragEntered,
+        onDragExited: widget.onDragExited,
+        onDragDone: widget.onDragDone,
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      _WinDropChannel.register(_id, _WinDropTargetData(
-        onDragEntered: widget.onDragEntered,
-        onDragExited: widget.onDragExited,
-        onDragDone: widget.onDragDone,
-      ));
-    }
+    _register();
   }
 
   @override
   void didUpdateWidget(WinDropTarget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      _WinDropChannel.register(_id, _WinDropTargetData(
-        onDragEntered: widget.onDragEntered,
-        onDragExited: widget.onDragExited,
-        onDragDone: widget.onDragDone,
-      ));
-    }
+    _register();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _register();
+  }
+
+  @override
+  void deactivate() {
+    _WinDropChannel.unregister(_id);
+    super.deactivate();
   }
 
   @override
   void dispose() {
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      _WinDropChannel.unregister(_id);
-    }
+    _WinDropChannel.unregister(_id);
     super.dispose();
   }
 
