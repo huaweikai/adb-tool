@@ -1,6 +1,7 @@
 import 'package:adb_tool/db/database.dart';
 import 'package:adb_tool/i18n.dart';
 import 'package:adb_tool/models/mock_rule.dart';
+import 'package:adb_tool/models/proxy_passthrough.dart';
 import 'package:adb_tool/models/proxy_session.dart';
 import 'package:adb_tool/models/proxy_throttle.dart';
 import 'package:adb_tool/providers/device_provider.dart';
@@ -29,6 +30,7 @@ class _FakeFlashDropApiClient extends ApiClient {
   int setThrottleCalls = 0;
   int failedRestoreCount = 0;
   final List<ProxyThrottleProfile> savedHistory = [];
+  var passthroughSettings = const ProxyPassthroughSettings();
 
   @override
   Future<ProxyServerStatus> getProxyStatus() async {
@@ -47,7 +49,13 @@ class _FakeFlashDropApiClient extends ApiClient {
   Future<List<MockRule>> getMockRules() async => const [];
 
   @override
-  Future<List<String>> getPassthroughHosts() async => const [];
+  Future<ProxyPassthroughSettings> getPassthroughSettings() async =>
+      passthroughSettings;
+
+  @override
+  Future<ProxyPassthroughSettings> setDecryptSelected(bool value) async {
+    return passthroughSettings = ProxyPassthroughSettings(decryptSelected: value);
+  }
 
   @override
   Future<List<ProxySession>> getProxySessions({
@@ -128,6 +136,61 @@ void main() {
 
   tearDown(() {
     setLang(prevLang);
+  });
+
+  testWidgets('SSL passthrough dialog scrolls saved rules and switches modes',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final deviceProvider = DeviceProvider(db: db);
+    final localeProvider = LocaleProvider();
+    final api = _FakeFlashDropApiClient(
+      initialThrottle: const ProxyThrottleProfile(),
+    )..passthroughSettings = ProxyPassthroughSettings(
+        hosts: List.generate(12, (index) => 'api$index.example.com'),
+      );
+    addTearDown(() async {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      deviceProvider.dispose();
+      localeProvider.dispose();
+      await db.close();
+    });
+
+    await tester.pumpWidget(_wrapProxyScreen(
+      api: api,
+      deviceProvider: deviceProvider,
+      localeProvider: localeProvider,
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('${tr('networkProxy.passthroughBtn')} (12)'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('api0.example.com'), findsOneWidget);
+    final rules = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(ListView),
+    );
+    await tester.drag(rules, const Offset(0, -650));
+    await tester.pumpAndSettle();
+    expect(find.text('api11.example.com').hitTestable(), findsOneWidget);
+    expect(find.text(tr('networkProxy.passthroughImport')), findsOneWidget);
+
+    await tester.tap(find.byType(DropdownButton<bool>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('networkProxy.decryptSelectedMode')).last);
+    await tester.pumpAndSettle();
+
+    expect(api.passthroughSettings.decryptSelected, isTrue);
+    expect(
+      find.text(tr('networkProxy.decryptSelectedEmpty')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(tr('networkProxy.close')));
+    await tester.pumpAndSettle();
+    expect(find.text('${tr('networkProxy.decryptHostsBtn')} (0)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

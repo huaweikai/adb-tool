@@ -633,7 +633,7 @@ bool _isHigherPriorityDiag(
   return candIsMobile && !currIsMobile;
 }
 
-bool _hostMatchesPassthroughPattern(String host, String pattern) {
+bool hostMatchesPassthroughPattern(String host, String pattern) {
   final normHost = host.trim().toLowerCase();
   final normPat = pattern.trim().toLowerCase();
   if (normHost.isEmpty || normPat.isEmpty) return false;
@@ -659,6 +659,7 @@ TunnelDiagnosticReport analyzeTunnelOnlySessions(
   List<ProxySession> sessions, {
   int minTunnels = 3,
   Iterable<String> passthroughHosts = const [],
+  bool decryptSelected = false,
   Set<String> dismissedPinningHosts = const {},
   String clientFilter = '',
 }) {
@@ -678,13 +679,14 @@ TunnelDiagnosticReport analyzeTunnelOnlySessions(
     final host = extractSessionHost(s);
     if (host == 'mitm.it' || host == 'adb.tool') continue;
 
+    final matchesRule =
+        passthroughList.any((p) => hostMatchesPassthroughPattern(host, p));
+    if (matchesRule != decryptSelected) continue;
+
     final stats = byClient.putIfAbsent(cid, _TunnelClientStats.new);
-    final isTunnel =
-        s.method.toUpperCase() == 'CONNECT' || s.scheme.toLowerCase() == 'tunnel';
+    final isTunnel = s.method.toUpperCase() == 'CONNECT' ||
+        s.scheme.toLowerCase() == 'tunnel';
     if (isTunnel) {
-      final isPassthrough = host.isNotEmpty &&
-          passthroughList.any((p) => _hostMatchesPassthroughPattern(host, p));
-      if (isPassthrough) continue;
       stats.totalTunnels++;
       if (host.isNotEmpty) {
         stats.tunnelsByHost[host] = (stats.tunnelsByHost[host] ?? 0) + 1;

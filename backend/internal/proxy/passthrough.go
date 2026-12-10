@@ -5,24 +5,48 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 )
 
-// PassthroughStore manages host patterns that bypass HTTPS MITM decryption
-// (useful for SSL-pinned domains like payment/login SDKs).
+// PassthroughStore manages which HTTPS hosts the proxy decrypts.
 type PassthroughStore struct {
 	mu       sync.RWMutex
-	hosts    []string
+	config   passthroughConfig
 	filePath string
 }
 
-// NewPassthroughStore creates or loads a passthrough host list in storageDir.
+type passthroughConfig struct {
+	Hosts           []string `json:"hosts"`
+	DecryptHosts    []string `json:"decryptHosts"`
+	DecryptSelected bool     `json:"decryptSelected"`
+}
+
+func (c *passthroughConfig) activeHosts() *[]string {
+	if c.DecryptSelected {
+		return &c.DecryptHosts
+	}
+	return &c.Hosts
+}
+
+// PassthroughSettings is the active mode and its domain rules.
+type PassthroughSettings struct {
+	Hosts           []string `json:"hosts"`
+	DecryptSelected bool     `json:"decryptSelected"`
+}
+
+func (c *passthroughConfig) settings() PassthroughSettings {
+	return PassthroughSettings{
+		Hosts: append([]string{}, (*c.activeHosts())...), DecryptSelected: c.DecryptSelected,
+	}
+}
+
+// NewPassthroughStore creates or loads the HTTPS decryption rules in storageDir.
 func NewPassthroughStore(storageDir string) *PassthroughStore {
 	store := &PassthroughStore{
 		filePath: filepath.Join(storageDir, "passthrough.json"),
-		hosts:    make([]string, 0),
 	}
 	_ = store.load()
 	return store
@@ -42,7 +66,7 @@ func NormalizePassthroughPattern(raw string) string {
 	}
 	if host, _, err := net.SplitHostPort(s); err == nil {
 		s = host
-	} else if !strings.HasPrefix(s, "[") {
+	} else if !strings.HasPrefix(s, "[") && net.ParseIP(s) == nil {
 		if colon := strings.LastIndexByte(s, ':'); colon > 0 {
 			// Only strip port when the suffix looks numeric
 			portPart := s[colon+1:]
@@ -67,23 +91,29 @@ func (s *PassthroughStore) load() error {
 	if err != nil {
 		return err
 	}
-	var raw []string
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
+	var config passthroughConfig
+	if err := json.Unmarshal(data, &config); err != nil {
+		// Older versions stored only the list of hosts to pass through.
+		if err := json.Unmarshal(data, &config.Hosts); err != nil {
+			return err
+		}
 	}
-	s.hosts = dedupeAndSortPatterns(raw)
+	config.Hosts = dedupeAndSortPatterns(config.Hosts)
+	config.DecryptHosts = dedupeAndSortPatterns(config.DecryptHosts)
+	s.config = config
 	return nil
 }
 
-func (s *PassthroughStore) saveLocked() error {
-	if s.filePath == "" {
-		return nil
-	}
-	data, err := json.MarshalIndent(s.hosts, "", "  ")
+func (s *PassthroughStore) saveLocked(next passthroughConfig) (PassthroughSettings, error) {
+	data, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
-		return err
+		return PassthroughSettings{}, err
 	}
-	return os.WriteFile(s.filePath, data, 0644)
+	if err := writeFileAtomic(s.filePath, data, 0600); err != nil {
+		return PassthroughSettings{}, err
+	}
+	s.config = next
+	return s.config.settings(), nil
 }
 
 func dedupeAndSortPatterns(items []string) []string {
@@ -104,75 +134,63 @@ func dedupeAndSortPatterns(items []string) []string {
 	return res
 }
 
-// GetAll returns a sorted copy of all configured passthrough patterns.
-func (s *PassthroughStore) GetAll() []string {
+// Settings returns a snapshot of the active mode and its rules.
+func (s *PassthroughStore) Settings() PassthroughSettings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	res := make([]string, len(s.hosts))
-	copy(res, s.hosts)
-	return res
+	return s.config.settings()
 }
 
-// Add inserts a single host pattern and persists the updated list.
-func (s *PassthroughStore) Add(pattern string) []string {
+// SetDecryptSelected switches modes while preserving each mode's list.
+func (s *PassthroughStore) SetDecryptSelected(enabled bool) (PassthroughSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.config
+	next.DecryptSelected = enabled
+	return s.saveLocked(next)
+}
+
+// Add merges host patterns into the active list in one update.
+func (s *PassthroughStore) Add(patterns ...string) (PassthroughSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.config
+	hosts := next.activeHosts()
+	*hosts = dedupeAndSortPatterns(append(slices.Clone(*hosts), patterns...))
+	return s.saveLocked(next)
+}
+
+// Remove deletes a single host pattern from the active list.
+func (s *PassthroughStore) Remove(pattern string) (PassthroughSettings, error) {
 	norm := NormalizePassthroughPattern(pattern)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if norm != "" {
-		s.hosts = dedupeAndSortPatterns(append(s.hosts, norm))
-		_ = s.saveLocked()
-	}
-	res := make([]string, len(s.hosts))
-	copy(res, s.hosts)
-	return res
+	next := s.config
+	hosts := next.activeHosts()
+	*hosts = slices.DeleteFunc(slices.Clone(*hosts), func(host string) bool { return host == norm })
+	return s.saveLocked(next)
 }
 
-// Remove deletes a single host pattern and persists the updated list.
-func (s *PassthroughStore) Remove(pattern string) []string {
-	norm := NormalizePassthroughPattern(pattern)
+// SetAll replaces the active list.
+func (s *PassthroughStore) SetAll(patterns []string) (PassthroughSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if norm != "" {
-		next := make([]string, 0, len(s.hosts))
-		for _, h := range s.hosts {
-			if h != norm {
-				next = append(next, h)
-			}
-		}
-		s.hosts = next
-		_ = s.saveLocked()
-	}
-	res := make([]string, len(s.hosts))
-	copy(res, s.hosts)
-	return res
+	next := s.config
+	*next.activeHosts() = dedupeAndSortPatterns(patterns)
+	return s.saveLocked(next)
 }
 
-// SetAll replaces the entire passthrough list and persists it.
-func (s *PassthroughStore) SetAll(patterns []string) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.hosts = dedupeAndSortPatterns(patterns)
-	_ = s.saveLocked()
-	res := make([]string, len(s.hosts))
-	copy(res, s.hosts)
-	return res
-}
-
-// ShouldPassthrough reports whether the target host matches any configured passthrough pattern.
+// ShouldPassthrough reports whether the target host should skip HTTPS decryption.
 func (s *PassthroughStore) ShouldPassthrough(host string) bool {
 	target := NormalizePassthroughPattern(host)
-	if target == "" {
-		return false
-	}
-
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, pattern := range s.hosts {
+	for _, pattern := range *s.config.activeHosts() {
 		if matchPassthroughPattern(pattern, target) {
-			return true
+			return !s.config.DecryptSelected
 		}
 	}
-	return false
+	return s.config.DecryptSelected
 }
 
 func matchPassthroughPattern(pattern, host string) bool {

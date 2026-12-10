@@ -309,6 +309,27 @@ func TestProxyHandlersPassthroughCRUD(t *testing.T) {
 	}
 }
 
+func TestProxyPassthroughModeAndImport(t *testing.T) {
+	s := newTestProxyServer(t)
+	for _, step := range []struct {
+		body string
+		want string
+	}{
+		{`{"host":"*.google.com"}`, `"hosts":["*.google.com"],"decryptSelected":false`},
+		{`{"decryptSelected":true}`, `"hosts":[],"decryptSelected":true`},
+		{`{"host":"api.example.com"}`, `"hosts":["api.example.com"],"decryptSelected":true`},
+		{`{"hosts":["API.EXAMPLE.COM","cdn.example.com"],"merge":true}`, `"hosts":["api.example.com","cdn.example.com"],"decryptSelected":true`},
+		{`{"decryptSelected":false}`, `"hosts":["*.google.com"],"decryptSelected":false`},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/proxy/passthrough", strings.NewReader(step.body))
+		s.handleProxyPassthrough(w, r)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), step.want) {
+			t.Fatalf("POST %s: code=%d, body=%s", step.body, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestProxyHandlersRulesImport(t *testing.T) {
 	s := newTestProxyServer(t)
 

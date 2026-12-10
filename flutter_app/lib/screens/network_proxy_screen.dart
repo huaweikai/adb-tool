@@ -13,6 +13,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../design/design_tokens.dart';
 import '../i18n.dart';
 import '../models/mock_rule.dart';
+import '../models/proxy_passthrough.dart';
 import '../models/proxy_session.dart';
 import '../models/proxy_throttle.dart';
 import '../models/proxy_upstream.dart';
@@ -67,7 +68,8 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _draggingSplit = false;
 
   List<MockRule> _rules = [];
-  List<String> _passthroughHosts = [];
+  ProxyPassthroughSettings _passthrough = const ProxyPassthroughSettings();
+  List<String> get _passthroughHosts => _passthrough.hosts;
   ProxyThrottleProfile _throttle = const ProxyThrottleProfile();
   ProxyThrottleStats _throttleStats = const ProxyThrottleStats();
   ProxyUpstreamConfig _upstream = const ProxyUpstreamConfig();
@@ -143,7 +145,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       if (!mounted || _deactivated) return;
       _refreshStatus();
       _loadRules();
-      _loadPassthroughHosts();
+      _loadPassthroughSettings();
       _loadSessions();
       _checkAllDeviceProxies();
       _loadSystemProxyStatus();
@@ -958,10 +960,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     } catch (_) {}
   }
 
-  Future<void> _loadPassthroughHosts() async {
+  Future<void> _loadPassthroughSettings() async {
     try {
-      final hosts = await _api.getPassthroughHosts();
-      if (mounted) setState(() => _passthroughHosts = hosts);
+      final settings = await _api.getPassthroughSettings();
+      if (mounted) setState(() => _passthrough = settings);
     } catch (_) {}
   }
 
@@ -974,14 +976,18 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           ? await _api.removePassthroughHost(normalized)
           : await _api.addPassthroughHost(normalized);
       if (!mounted) return;
-      setState(() => _passthroughHosts = updated);
+      setState(() => _passthrough = updated);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             tr(
-              exists
-                  ? 'networkProxy.passthroughRemoved'
-                  : 'networkProxy.passthroughAdded',
+              updated.decryptSelected
+                  ? (exists
+                      ? 'networkProxy.decryptHostRemoved'
+                      : 'networkProxy.decryptHostAdded')
+                  : (exists
+                      ? 'networkProxy.passthroughRemoved'
+                      : 'networkProxy.passthroughAdded'),
               {'host': normalized},
             ),
           ),
@@ -999,7 +1005,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   }
 
   Future<void> _openPassthroughDialog() async {
-    await _loadPassthroughHosts();
+    await _loadPassthroughSettings();
     if (!mounted) return;
     final inputCtrl = TextEditingController();
     bool busy = false;
@@ -1007,20 +1013,24 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          Future<void> addHost() async {
-            final raw = inputCtrl.text.trim();
-            if (raw.isEmpty || busy) return;
+          Future<void> updateSettings(
+            Future<ProxyPassthroughSettings?> Function() operation,
+          ) async {
+            if (busy) return;
             setDialogState(() {
               busy = true;
               errorMsg = null;
             });
             try {
-              final updated = await _api.addPassthroughHost(raw);
-              inputCtrl.clear();
-              if (mounted) setState(() => _passthroughHosts = updated);
-              if (ctx.mounted) setDialogState(() {});
+              final updated = await operation();
+              if (mounted && updated != null) {
+                setState(() => _passthrough = updated);
+              }
+            } on FormatException {
+              errorMsg = tr('networkProxy.passthroughImportInvalid');
             } catch (e) {
               errorMsg = e.toString();
             } finally {
@@ -1028,22 +1038,28 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             }
           }
 
-          Future<void> removeHost(String h) async {
-            if (busy) return;
-            setDialogState(() {
-              busy = true;
-              errorMsg = null;
+          Future<void> addHost() async {
+            final raw = inputCtrl.text.trim();
+            if (raw.isEmpty) return;
+            await updateSettings(() async {
+              final updated = await _api.addPassthroughHost(raw);
+              if (ctx.mounted) inputCtrl.clear();
+              return updated;
             });
-            try {
-              final updated = await _api.removePassthroughHost(h);
-              if (mounted) setState(() => _passthroughHosts = updated);
-              if (ctx.mounted) setDialogState(() {});
-            } catch (e) {
-              errorMsg = e.toString();
-            } finally {
-              if (ctx.mounted) setDialogState(() => busy = false);
-            }
           }
+
+          Future<void> importHosts() => updateSettings(() async {
+                final file = await openFile(
+                  acceptedTypeGroups: const [
+                    XTypeGroup(label: 'JSON', extensions: ['json']),
+                  ],
+                );
+                if (file == null || !ctx.mounted) return null;
+                final hosts = ProxyPassthroughSettings.parseImport(
+                  await file.readAsString(),
+                );
+                return _api.importPassthroughHosts(hosts);
+              });
 
           return LayoutBuilder(
             builder: (ctx, viewport) {
@@ -1053,6 +1069,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               final hInset = maxW < 520 ? 16.0 : 40.0;
               final dialogW = (maxW - hInset * 2 - 48).clamp(240.0, 560.0);
               return AlertDialog(
+                scrollable: true,
                 insetPadding: EdgeInsets.symmetric(
                   horizontal: hInset,
                   vertical: 20,
@@ -1075,8 +1092,47 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      InputDecorator(
+                        decoration: InputDecoration(
+                          labelText: tr('networkProxy.passthroughMode'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<bool>(
+                            value: _passthrough.decryptSelected,
+                            isExpanded: true,
+                            isDense: true,
+                            items: [
+                              DropdownMenuItem(
+                                value: false,
+                                child: Text(
+                                    tr('networkProxy.passthroughModeList')),
+                              ),
+                              DropdownMenuItem(
+                                value: true,
+                                child: Text(
+                                    tr('networkProxy.decryptSelectedMode')),
+                              ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (value) {
+                                    if (value == null ||
+                                        value == _passthrough.decryptSelected) {
+                                      return;
+                                    }
+                                    updateSettings(
+                                        () => _api.setDecryptSelected(value));
+                                  },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       Text(
-                        tr('networkProxy.passthroughDesc'),
+                        tr(_passthrough.decryptSelected
+                            ? 'networkProxy.decryptSelectedDesc'
+                            : 'networkProxy.passthroughDesc'),
                         style: TextStyle(
                           fontSize: 12,
                           color: Theme.of(ctx).hintColor,
@@ -1091,6 +1147,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                               enabled: !busy,
                               onSubmitted: (_) => addHost(),
                               decoration: InputDecoration(
+                                labelText: tr('networkProxy.passthroughDomain'),
                                 hintText: tr('networkProxy.passthroughHint'),
                                 border: const OutlineInputBorder(),
                                 isDense: true,
@@ -1108,18 +1165,27 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         const SizedBox(height: 6),
                         Text(
                           errorMsg!,
-                          style: const TextStyle(color: Colors.red, fontSize: 12),
+                          style:
+                              const TextStyle(color: Colors.red, fontSize: 12),
                         ),
                       ],
                       const SizedBox(height: 12),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 260),
+                      // AlertDialog measures its content before layout.
+                      // A tight height keeps that measurement off the viewport.
+                      SizedBox(
+                        height: _passthroughHosts.isEmpty
+                            ? null
+                            : (_passthroughHosts.length * 56.0)
+                                .clamp(0.0, 260.0),
                         child: _passthroughHosts.isEmpty
                             ? Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 24),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 24),
                                 child: Center(
                                   child: Text(
-                                    tr('networkProxy.passthroughEmpty'),
+                                    tr(_passthrough.decryptSelected
+                                        ? 'networkProxy.decryptSelectedEmpty'
+                                        : 'networkProxy.passthroughEmpty'),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 12,
@@ -1129,7 +1195,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                 ),
                               )
                             : ListView.separated(
-                                shrinkWrap: true,
+                                primary: false,
                                 itemCount: _passthroughHosts.length,
                                 separatorBuilder: (_, __) =>
                                     const Divider(height: 1),
@@ -1155,14 +1221,21 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                                       ),
                                     ),
                                     trailing: IconButton(
+                                      tooltip: tr(
+                                          'networkProxy.passthroughRemoveRule'),
                                       icon: const Icon(
                                         Icons.delete_outline,
                                         size: 18,
                                         color: Colors.red,
                                       ),
                                       visualDensity: VisualDensity.compact,
-                                      onPressed:
-                                          busy ? null : () => removeHost(host),
+                                      onPressed: busy
+                                          ? null
+                                          : () => updateSettings(
+                                                () =>
+                                                    _api.removePassthroughHost(
+                                                        host),
+                                              ),
                                     ),
                                   );
                                 },
@@ -1172,8 +1245,13 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   ),
                 ),
                 actions: [
+                  TextButton.icon(
+                    onPressed: busy ? null : importHosts,
+                    icon: const Icon(Icons.file_open_outlined),
+                    label: Text(tr('networkProxy.passthroughImport')),
+                  ),
                   TextButton(
-                    onPressed: () => Navigator.pop(ctx),
+                    onPressed: busy ? null : () => Navigator.pop(ctx),
                     child: Text(tr('networkProxy.close')),
                   ),
                 ],
@@ -3026,7 +3104,11 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               ],
             ),
           ),
-        if (host.isNotEmpty)
+        if (host.isNotEmpty &&
+            (_passthroughHosts.contains(host) ||
+                !_passthroughHosts.any(
+                  (pattern) => hostMatchesPassthroughPattern(host, pattern),
+                )))
           PopupMenuItem(
             value: 'toggle_passthrough',
             child: Row(
@@ -3034,9 +3116,13 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 const Icon(Icons.alt_route, size: 16, color: Colors.orange),
                 const SizedBox(width: 8),
                 Text(
-                  _passthroughHosts.contains(host)
-                      ? tr('networkProxy.passthroughRemoveHostMenu')
-                      : tr('networkProxy.passthroughAddHostMenu'),
+                  tr(_passthrough.decryptSelected
+                      ? (_passthroughHosts.contains(host)
+                          ? 'networkProxy.decryptHostRemoveMenu'
+                          : 'networkProxy.decryptHostAddMenu')
+                      : (_passthroughHosts.contains(host)
+                          ? 'networkProxy.passthroughRemoveHostMenu'
+                          : 'networkProxy.passthroughAddHostMenu')),
                 ),
               ],
             ),
@@ -4392,13 +4478,16 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                 style: _compactHeaderOutlinedStyle(
                   context,
                   accentColor: Colors.orange.shade700,
-                  active: _passthroughHosts.isNotEmpty,
+                  active: _passthrough.decryptSelected ||
+                      _passthroughHosts.isNotEmpty,
                 ),
                 icon: const Icon(Icons.alt_route, size: 15),
                 label: Text(
-                  _passthroughHosts.isNotEmpty
-                      ? '${tr('networkProxy.passthroughBtn')} (${_passthroughHosts.length})'
-                      : tr('networkProxy.passthroughBtn'),
+                  _passthrough.decryptSelected
+                      ? '${tr('networkProxy.decryptHostsBtn')} (${_passthroughHosts.length})'
+                      : _passthroughHosts.isNotEmpty
+                          ? '${tr('networkProxy.passthroughBtn')} (${_passthroughHosts.length})'
+                          : tr('networkProxy.passthroughBtn'),
                 ),
               ),
               // CA Certificate guide & manager button (shows active CA badge)
@@ -5240,6 +5329,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
               final diag = analyzeTunnelOnlySessions(
                 _sessions,
                 passthroughHosts: _passthroughHosts,
+                decryptSelected: _passthrough.decryptSelected,
                 dismissedPinningHosts: _dismissedPinningHosts,
                 clientFilter: _clientFilter,
               );
@@ -5299,7 +5389,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         key: const ValueKey(
                           'network_proxy_tunnel_diag_passthrough_btn',
                         ),
-                        onPressed: () => _toggleHostPassthrough(diag.topHost),
+                        onPressed: _passthrough.decryptSelected
+                            ? _openPassthroughDialog
+                            : () => _toggleHostPassthrough(diag.topHost),
                         style: TextButton.styleFrom(
                           foregroundColor: semantic.warning,
                           visualDensity: VisualDensity.compact,
@@ -5307,9 +5399,11 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                         ),
                         icon: const Icon(Icons.alt_route, size: 15),
                         label: Text(
-                          tr('networkProxy.tunnelDiagAddPassthrough', {
-                            'host': diag.topHost,
-                          }),
+                          _passthrough.decryptSelected
+                              ? tr('networkProxy.passthroughTitle')
+                              : tr('networkProxy.tunnelDiagAddPassthrough', {
+                                  'host': diag.topHost,
+                                }),
                         ),
                       ),
                     TextButton.icon(

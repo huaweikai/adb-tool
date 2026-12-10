@@ -85,7 +85,7 @@ func (s *Server) handleProxyStatus(w http.ResponseWriter, r *http.Request) {
 		"lanIps":           proxy.GetLocalIPs(),
 		"sessionCount":     s.proxyServer.Sessions().Count(),
 		"ruleCount":        len(s.proxyServer.Rules().GetAll()),
-		"passthroughCount": len(s.proxyServer.Passthrough().GetAll()),
+		"passthroughCount": len(s.proxyServer.Passthrough().Settings().Hosts),
 		"throttle":         s.proxyServer.Throttle().Get(),
 		"throttleStats":    s.proxyServer.Throttle().Stats(),
 		"upstream":         s.proxyServer.Upstream().Get(),
@@ -252,33 +252,42 @@ func (s *Server) handleProxyPassthrough(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	store := s.proxyServer.Passthrough()
+	var updated proxy.PassthroughSettings
+	var err error
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, map[string]interface{}{
-			"hosts": s.proxyServer.Passthrough().GetAll(),
-		})
+		writeJSON(w, store.Settings())
+		return
 
 	case http.MethodPost:
 		defer r.Body.Close()
 		var req struct {
-			Host  string   `json:"host"`
-			Hosts []string `json:"hosts"`
+			Host            string   `json:"host"`
+			Hosts           []string `json:"hosts"`
+			Merge           bool     `json:"merge"`
+			DecryptSelected *bool    `json:"decryptSelected"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeAPIError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		var updated []string
-		if req.Hosts != nil {
-			updated = s.proxyServer.Passthrough().SetAll(req.Hosts)
-		} else if strings.TrimSpace(req.Host) != "" {
-			updated = s.proxyServer.Passthrough().Add(req.Host)
-		} else {
-			writeAPIError(w, http.StatusBadRequest, "host or hosts required")
+		switch {
+		case req.DecryptSelected != nil && (req.Hosts != nil || req.Host != ""):
+			writeAPIError(w, http.StatusBadRequest, "change the mode separately from the host list")
+			return
+		case req.DecryptSelected != nil:
+			updated, err = store.SetDecryptSelected(*req.DecryptSelected)
+		case req.Hosts != nil && req.Merge:
+			updated, err = store.Add(req.Hosts...)
+		case req.Hosts != nil:
+			updated, err = store.SetAll(req.Hosts)
+		case strings.TrimSpace(req.Host) != "":
+			updated, err = store.Add(req.Host)
+		default:
+			writeAPIError(w, http.StatusBadRequest, "host, hosts or decryptSelected required")
 			return
 		}
-		Log.Add("proxy passthrough updated", fmt.Sprintf("count=%d", len(updated)), nil, 0)
-		writeJSON(w, map[string]interface{}{"hosts": updated})
 
 	case http.MethodDelete:
 		host := strings.TrimSpace(r.URL.Query().Get("host"))
@@ -286,13 +295,18 @@ func (s *Server) handleProxyPassthrough(w http.ResponseWriter, r *http.Request) 
 			writeAPIError(w, http.StatusBadRequest, "host required")
 			return
 		}
-		updated := s.proxyServer.Passthrough().Remove(host)
-		Log.Add("proxy passthrough removed", host, nil, 0)
-		writeJSON(w, map[string]interface{}{"hosts": updated})
+		updated, err = store.Remove(host)
 
 	default:
 		writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
 	}
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	Log.Add("proxy passthrough updated", fmt.Sprintf("count=%d decryptSelected=%t", len(updated.Hosts), updated.DecryptSelected), nil, 0)
+	writeJSON(w, updated)
 }
 
 func (s *Server) handleProxyThrottle(w http.ResponseWriter, r *http.Request) {

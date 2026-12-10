@@ -674,7 +674,9 @@ func TestUpstreamConnectAuthPreservesSpecialCharactersInPassword(t *testing.T) {
 
 	// 3. HTTPS Passthrough (directTransfer -> go-mitmproxy GetProxyConn -> UpstreamBridge)
 	originURL, _ := url.Parse(tlsOrigin.URL)
-	srv.Passthrough().Add(originURL.Hostname())
+	if _, err := srv.Passthrough().Add(originURL.Hostname()); err != nil {
+		t.Fatal(err)
+	}
 	passPool := x509.NewCertPool()
 	passPool.AddCert(tlsOrigin.Certificate())
 	passClient := &http.Client{
@@ -694,8 +696,24 @@ func TestUpstreamConnectAuthPreservesSpecialCharactersInPassword(t *testing.T) {
 		t.Fatalf("expected 200 https-ok on passthrough, got %d %q", resp3.StatusCode, string(body3))
 	}
 
-	if connectHits.Load() < 2 || httpHits.Load() < 1 {
-		t.Fatalf("expected >=2 CONNECT hits and >=1 HTTP hit, got connect=%d http=%d", connectHits.Load(), httpHits.Load())
+	// In selective mode the empty list must also pass the origin certificate
+	// through the configured upstream for a fresh connection.
+	if _, err := srv.Passthrough().SetDecryptSelected(true); err != nil {
+		t.Fatal(err)
+	}
+	passClient.CloseIdleConnections()
+	resp4, err := passClient.Get(tlsOrigin.URL + "/selective")
+	if err != nil {
+		t.Fatalf("HTTPS selective passthrough request failed: %v", err)
+	}
+	body4, _ := io.ReadAll(resp4.Body)
+	_ = resp4.Body.Close()
+	if resp4.StatusCode != http.StatusOK || string(body4) != "https-ok" {
+		t.Fatalf("expected 200 https-ok in selective mode, got %d %q", resp4.StatusCode, body4)
+	}
+
+	if connectHits.Load() < 3 || httpHits.Load() < 1 {
+		t.Fatalf("expected >=3 CONNECT hits and >=1 HTTP hit, got connect=%d http=%d", connectHits.Load(), httpHits.Load())
 	}
 }
 

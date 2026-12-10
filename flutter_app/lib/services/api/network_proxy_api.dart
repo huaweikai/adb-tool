@@ -1,4 +1,5 @@
 import 'package:adb_tool/models/mock_rule.dart';
+import 'package:adb_tool/models/proxy_passthrough.dart';
 import 'package:adb_tool/models/proxy_session.dart';
 import 'package:adb_tool/models/proxy_throttle.dart';
 import 'package:adb_tool/models/proxy_upstream.dart';
@@ -364,43 +365,39 @@ mixin NetworkProxyApi on ApiBase {
     return [];
   }
 
-  Future<List<String>> getPassthroughHosts() async {
+  Future<ProxyPassthroughSettings> getPassthroughSettings() async {
     final response = await dio.get('/api/proxy/passthrough');
     throwIfNotOk(response);
-    final data = responseMap(response);
-    final raw = data['hosts'];
-    if (raw is List) {
-      return raw.map((e) => e.toString()).toList();
-    }
-    return [];
+    return ProxyPassthroughSettings.fromJson(responseMap(response));
   }
 
-  Future<List<String>> addPassthroughHost(String host) async {
+  Future<ProxyPassthroughSettings> setDecryptSelected(bool value) =>
+      _updatePassthrough({'decryptSelected': value});
+
+  Future<ProxyPassthroughSettings> addPassthroughHost(String host) =>
+      _updatePassthrough({'host': host});
+
+  Future<ProxyPassthroughSettings> importPassthroughHosts(List<String> hosts) =>
+      _updatePassthrough({'hosts': hosts, 'merge': true});
+
+  Future<ProxyPassthroughSettings> _updatePassthrough(
+    Map<String, dynamic> data,
+  ) async {
     final response = await dio.post(
       '/api/proxy/passthrough',
-      data: {'host': host},
+      data: data,
     );
     throwIfNotOk(response);
-    final data = responseMap(response);
-    final raw = data['hosts'];
-    if (raw is List) {
-      return raw.map((e) => e.toString()).toList();
-    }
-    return [];
+    return ProxyPassthroughSettings.fromJson(responseMap(response));
   }
 
-  Future<List<String>> removePassthroughHost(String host) async {
+  Future<ProxyPassthroughSettings> removePassthroughHost(String host) async {
     final response = await dio.delete(
       '/api/proxy/passthrough',
       queryParameters: {'host': host},
     );
     throwIfNotOk(response);
-    final data = responseMap(response);
-    final raw = data['hosts'];
-    if (raw is List) {
-      return raw.map((e) => e.toString()).toList();
-    }
-    return [];
+    return ProxyPassthroughSettings.fromJson(responseMap(response));
   }
 
   Future<ProxyThrottleProfile> getProxyThrottle() async {
