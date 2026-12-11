@@ -130,11 +130,8 @@ class _CachedScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // NOTE: do NOT `context.watch<TestConfigProvider>()` here. Every
-    // cached screen in the IndexedStack is mounted (kept alive); a watch
-    // here would rebuild *all* of them on every TestConfigProvider
-    // notify, even the non-active ones. Each screen watches the providers
-    // it actually needs itself, so non-active tabs stay idle.
+    // Cached screens stay mounted. Each page watches its own providers so an
+    // update to TestConfigProvider does not rebuild every cached page.
     return Provider<DeviceSerialScope>.value(
       value: DeviceSerialScope(serial),
       child: child,
@@ -148,8 +145,8 @@ class _CachedScreen extends StatelessWidget {
 /// `==` here (using [listEquals] for the device list) the screen rebuilds
 /// only when the device list *contents* actually change — not on every
 /// 5s `notifyListeners()` that reassigns the list to a fresh instance
-/// holding identical data. This keeps the `IndexedStack` of cached
-/// per-device screens from rebuilding every poll cycle.
+/// holding identical data. This keeps cached per-device screens from
+/// rebuilding every poll cycle.
 class _HomeSnapshot {
   final List<SavedDevice> savedDevices;
   final bool online;
@@ -194,10 +191,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _activeKey;
   bool _restoredFromState = false;
 
-  // Sidebar resize state. _sidebarWidth lives in a ValueNotifier so per-frame
-  // drag updates don't setState() the whole HomeScreen (which would also rebuild
-  // every keep-mounted screen inside IndexedStack — commit 18b0ca5). The sidebar
-  // rebuilds itself via ValueListenableBuilder + RepaintBoundary.
+  // Keep per-frame sidebar resize updates in its ValueListenableBuilder and
+  // RepaintBoundary so they do not rebuild HomeScreen and its page container.
   final ValueNotifier<double> _sidebarWidth = ValueNotifier(240);
   bool _sidebarCollapsed = false;
   bool _isDragging = false;
@@ -761,42 +756,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildContent() {
-    if (_activeKey == null || !_screens.containsKey(_activeKey)) {
-      return _buildWelcome();
-    }
+    if (_screens.isEmpty) return _buildWelcome();
 
-    final entries = _screens.entries.toList();
-    final activeIndex = entries.indexWhere((entry) => entry.key == _activeKey);
-    if (activeIndex < 0) {
-      return _buildWelcome();
-    }
-
+    final hasActiveScreen = _screens.containsKey(_activeKey);
     return Stack(
       children: [
-        IndexedStack(
-          index: activeIndex,
-          children: entries.map((entry) {
-            final active = entry.key == _activeKey;
-            return TickerMode(
-              enabled: active,
-              child: IgnorePointer(
-                ignoring: !active,
-                child: ExcludeSemantics(
-                  excluding: !active,
-                  child: Provider<DeviceScreenActiveScope>.value(
-                    value: DeviceScreenActiveScope(active),
-                    child: SizedBox.expand(child: entry.value),
-                  ),
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            for (final entry in _screens.entries)
+              // Key the direct stack child so evicting an earlier page does
+              // not recreate the pages that follow it.
+              Visibility(
+                key: ValueKey(entry.key),
+                visible: entry.key == _activeKey,
+                maintainState: true,
+                child: Provider<DeviceScreenActiveScope>.value(
+                  value: entry.key == _activeKey
+                      ? const DeviceScreenActiveScope(true)
+                      : const DeviceScreenActiveScope(false),
+                  child: entry.value,
                 ),
               ),
-            );
-          }).toList(),
+            if (!hasActiveScreen) _buildWelcome(),
+          ],
         ),
-        RecordingOverlay(
-          db: context.read<AppDatabase>(),
-          sessionProvider: context.read<TestSessionProvider>(),
-          onNavigateToRecord: _navigateToRecord,
-        ),
+        if (hasActiveScreen)
+          RecordingOverlay(
+            db: context.read<AppDatabase>(),
+            sessionProvider: context.read<TestSessionProvider>(),
+            onNavigateToRecord: _navigateToRecord,
+          ),
       ],
     );
   }
@@ -1681,7 +1671,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 /// Sidebar list of saved devices. Split out from [_HomeScreenState] so
 /// `DeviceProvider.notifyListeners()` only rebuilds *this* subtree
 /// instead of the whole `HomeScreen` (which would also rebuild the
-/// `IndexedStack` of per-device screens, the top toolbar, the
+/// cache of per-device screens, the top toolbar, the
 /// backend-log/test-config entries, etc.). On Windows the previous
 /// "rebuild everything" pattern combined with rapid list-shape changes
 /// (e.g. first device plugged in flipping the empty-state branch into
@@ -1707,7 +1697,7 @@ class _DeviceTreeArea extends StatelessWidget {
   final Set<String> expandedSerials;
 
   /// Stable identities that own a cached screen in the right-hand
-  /// `IndexedStack` — used to highlight the active device row.
+  /// workspace — used to highlight the active device row.
   /// Derived from the parent's `_screens` map.
   final Set<String> activeDeviceSerials;
 

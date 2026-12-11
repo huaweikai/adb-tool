@@ -14,6 +14,7 @@ import 'package:adb_tool/providers/theme_provider.dart';
 import 'package:adb_tool/screens/device_status_screen.dart';
 import 'package:adb_tool/screens/file_browser_screen.dart';
 import 'package:adb_tool/screens/home_screen.dart';
+import 'package:adb_tool/screens/network_proxy_screen.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:adb_tool/services/log_stream.dart';
 import 'package:dio/dio.dart';
@@ -25,107 +26,212 @@ import 'package:provider/provider.dart';
 
 void main() {
   testWidgets(
-      'keeps previously opened workspace pages mounted when switching tabs',
+      'switching cached tabs leaves other pages idle and preserves their state',
       (tester) async {
-    final previousLanguage = currentLang;
-    final localeProvider = LocaleProvider();
-    setLang('en');
-    addTearDown(() {
-      localeProvider.dispose();
-      setLang(previousLanguage);
-    });
-    final db = AppDatabase.forTesting(NativeDatabase.memory());
-    final api = ApiClient('http://localhost:9876', dio: _FakeDio());
-    final deviceProvider = DeviceProvider(db: db);
-    final testConfigProvider = TestConfigProvider(db.testAppConfigsDao);
-    final scrcpySettingsProvider = ScrcpySettingsProvider(db: db);
-    final clipboardHistoryProvider = ClipboardHistoryProvider(db: db);
-    final testSessionProvider = TestSessionProvider(db: db);
-    final emulatorEngineProvider = EmulatorEngineProvider(api: api, db: db);
-    final emulatorJavaProvider = EmulatorJavaProvider(api: api, db: db);
-    final emulatorImageProvider = EmulatorImageProvider(api: api);
-    final emulatorInstanceProvider = EmulatorInstanceProvider(api: api);
-
-    addTearDown(() async {
-      deviceProvider.dispose();
-      testConfigProvider.dispose();
-      scrcpySettingsProvider.dispose();
-      clipboardHistoryProvider.dispose();
-      testSessionProvider.dispose();
-      emulatorEngineProvider.dispose();
-      emulatorJavaProvider.dispose();
-      emulatorImageProvider.dispose();
-      emulatorInstanceProvider.dispose();
-      await db.close();
-    });
-
-    await db.into(db.savedDevices).insert(SavedDevicesCompanion.insert(
-          serial: 'device-a',
-          model: 'Device A',
-          brand: 'brand',
-          sdk: '35',
-          isConnected: true,
-          firstSeenAt: DateTime(2026),
-        ));
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          Provider<AppDatabase>.value(value: db),
-          Provider<ApiClient>.value(value: api),
-          Provider<LogStreamService>.value(value: LogStreamService(deviceProvider)),
-          ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
-          ChangeNotifierProvider<LocaleProvider>.value(value: localeProvider),
-          ChangeNotifierProvider<DeviceProvider>.value(value: deviceProvider),
-          ChangeNotifierProvider<TestConfigProvider>.value(
-              value: testConfigProvider),
-          ChangeNotifierProvider<ScrcpySettingsProvider>.value(
-              value: scrcpySettingsProvider),
-          ChangeNotifierProvider<ClipboardHistoryProvider>.value(
-              value: clipboardHistoryProvider),
-          ChangeNotifierProvider<TestSessionProvider>.value(
-              value: testSessionProvider),
-          ChangeNotifierProvider<EmulatorEngineProvider>.value(
-              value: emulatorEngineProvider),
-          ChangeNotifierProvider<EmulatorJavaProvider>.value(
-              value: emulatorJavaProvider),
-          ChangeNotifierProvider<EmulatorImageProvider>.value(
-              value: emulatorImageProvider),
-          ChangeNotifierProvider<EmulatorInstanceProvider>.value(
-              value: emulatorInstanceProvider),
-        ],
-        child: const MaterialApp(home: HomeScreen()),
-      ),
-    );
-    await tester.pump();
-    await tester.pump();
-
-    await tester.tap(find.text('Device A'));
-    await tester.pump();
-    await tester.tap(find.text('Status'));
-    await tester.pump();
-    await tester.pump();
-    expect(find.byType(IndexedStack), findsOneWidget);
+    final db = await _pumpWorkspace(tester);
+    await _tapDevice(tester, 'a');
+    await _tapPage(tester, 'a', 'Status');
     expect(find.text('88%'), findsOneWidget);
-    final statusScreen = find.byType(DeviceStatusScreen, skipOffstage: false);
-    final statusState = tester.state(statusScreen);
-    final statusIndex =
-        tester.widget<IndexedStack>(find.byType(IndexedStack)).index;
+    final status = find.byType(DeviceStatusScreen, skipOffstage: false);
+    final statusState = tester.state(status);
 
-    await tester.tap(find.text('Files'));
-    await tester.pump();
+    await _openProxy(tester);
+    final proxy = find.byType(NetworkProxyScreen, skipOffstage: false);
+    final proxyState = tester.state(proxy);
+    await _tapPage(tester, 'a', 'Files');
     expect(find.byType(FileBrowserScreen), findsOneWidget);
-    expect(tester.widget<IndexedStack>(find.byType(IndexedStack)).index,
-        isNot(statusIndex));
-    expect(tester.state(statusScreen), same(statusState));
+    expect(find.byType(DeviceStatusScreen), findsNothing);
+    expect(tester.state(status), same(statusState));
+    expect(
+        tester.element(status).read<DeviceScreenActiveScope>().active, isFalse);
+
+    var hiddenProxyBuilds = 0;
+    final previousRebuildCallback = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is NetworkProxyScreen) hiddenProxyBuilds++;
+    };
+    try {
+      await _tapPage(tester, 'a', 'Status');
+      expect(hiddenProxyBuilds, 0);
+    } finally {
+      debugOnRebuildDirtyWidget = previousRebuildCallback;
+    }
+    expect(tester.state(status), same(statusState));
+    expect(
+        tester.element(status).read<DeviceScreenActiveScope>().active, isTrue);
+
+    await db.savedDevicesDao.updateAllDevicesConnection(<String>{});
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byTooltip(tr('removeDevice')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(DeviceStatusScreen, skipOffstage: false), findsNothing);
+    expect(find.byType(NetworkProxyScreen), findsNothing);
+    await _openProxy(tester);
+    expect(tester.state(proxy), same(proxyState));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('evicting the oldest page keeps shifted cached states',
+      (tester) async {
+    await _pumpWorkspace(tester, deviceCount: 4);
+    await _tapDevice(tester, 'a');
+    final oldest = tester.state(find.byType(DeviceStatusScreen));
+    await _tapPage(tester, 'a', 'Files');
+    final originalFiles = find.byType(FileBrowserScreen, skipOffstage: false);
+    final fileState = tester.state(originalFiles);
+    await _tapDevice(tester, 'a');
+    await _openProxy(tester);
+    final proxy = find.byType(NetworkProxyScreen, skipOffstage: false);
+    final proxyState = tester.state(proxy);
+
+    for (final device in ['b', 'c', 'd']) {
+      await _tapDevice(tester, device);
+      await _tapPage(tester, device, 'Status');
+      await _tapPage(tester, device, 'Files');
+      if (device != 'd') {
+        await _tapPage(tester, device, 'Apps');
+        await _tapDevice(tester, device);
+      }
+    }
+
+    expect(oldest.mounted, isFalse);
+    expect(fileState.mounted, isTrue);
+    expect(tester.state(proxy), same(proxyState));
+    await _tapDevice(tester, 'd');
+    await _tapDevice(tester, 'a');
+    await _tapPage(tester, 'a', 'Files');
+    expect(tester.state(find.byType(FileBrowserScreen)), same(fileState));
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
   });
 }
 
+const _devices = {
+  'device-a': 'Device A',
+  'device-b': 'Device B',
+  'device-c': 'Device C',
+  'device-d': 'Device D',
+};
+
+Future<void> _tapDevice(WidgetTester tester, String device) async {
+  final item = find.text(_devices['device-$device']!);
+  await tester.ensureVisible(item);
+  await tester.tap(item);
+  await tester.pump();
+}
+
+Future<void> _tapPage(WidgetTester tester, String device, String label) async {
+  final item = find.descendant(
+    of: find.byKey(ValueKey('device-node:device-$device')),
+    matching: find.text(label),
+  );
+  await tester.ensureVisible(item);
+  await tester.tap(item);
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> _openProxy(WidgetTester tester) async {
+  await tester.tap(find.text(tr('networkProxy.title')).first);
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<AppDatabase> _pumpWorkspace(WidgetTester tester,
+    {int deviceCount = 1}) async {
+  tester.view.physicalSize = const Size(1440, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final previousLanguage = currentLang;
+  final localeProvider = LocaleProvider();
+  setLang('en');
+  addTearDown(() {
+    localeProvider.dispose();
+    setLang(previousLanguage);
+  });
+  final db = AppDatabase.forTesting(NativeDatabase.memory());
+  final devices = Map.fromEntries(_devices.entries.take(deviceCount));
+  final api = ApiClient('http://localhost:9876', dio: _FakeDio(devices));
+  final deviceProvider = DeviceProvider(db: db);
+  final testConfigProvider = TestConfigProvider(db.testAppConfigsDao);
+  final scrcpySettingsProvider = ScrcpySettingsProvider(db: db);
+  final clipboardHistoryProvider = ClipboardHistoryProvider(db: db);
+  final testSessionProvider = TestSessionProvider(db: db);
+  final emulatorEngineProvider = EmulatorEngineProvider(api: api, db: db);
+  final emulatorJavaProvider = EmulatorJavaProvider(api: api, db: db);
+  final emulatorImageProvider = EmulatorImageProvider(api: api);
+  final emulatorInstanceProvider = EmulatorInstanceProvider(api: api);
+
+  addTearDown(() async {
+    deviceProvider.dispose();
+    testConfigProvider.dispose();
+    scrcpySettingsProvider.dispose();
+    clipboardHistoryProvider.dispose();
+    testSessionProvider.dispose();
+    emulatorEngineProvider.dispose();
+    emulatorJavaProvider.dispose();
+    emulatorImageProvider.dispose();
+    emulatorInstanceProvider.dispose();
+    await db.close();
+  });
+
+  for (final device in devices.entries) {
+    await db.into(db.savedDevices).insert(SavedDevicesCompanion.insert(
+          serial: device.key,
+          model: device.value,
+          brand: 'brand',
+          sdk: '35',
+          isConnected: true,
+          firstSeenAt: DateTime(2026),
+        ));
+  }
+
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        Provider<AppDatabase>.value(value: db),
+        Provider<ApiClient>.value(value: api),
+        Provider<LogStreamService>.value(
+            value: LogStreamService(deviceProvider)),
+        ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider<LocaleProvider>.value(value: localeProvider),
+        ChangeNotifierProvider<DeviceProvider>.value(value: deviceProvider),
+        ChangeNotifierProvider<TestConfigProvider>.value(
+            value: testConfigProvider),
+        ChangeNotifierProvider<ScrcpySettingsProvider>.value(
+            value: scrcpySettingsProvider),
+        ChangeNotifierProvider<ClipboardHistoryProvider>.value(
+            value: clipboardHistoryProvider),
+        ChangeNotifierProvider<TestSessionProvider>.value(
+            value: testSessionProvider),
+        ChangeNotifierProvider<EmulatorEngineProvider>.value(
+            value: emulatorEngineProvider),
+        ChangeNotifierProvider<EmulatorJavaProvider>.value(
+            value: emulatorJavaProvider),
+        ChangeNotifierProvider<EmulatorImageProvider>.value(
+            value: emulatorImageProvider),
+        ChangeNotifierProvider<EmulatorInstanceProvider>.value(
+            value: emulatorInstanceProvider),
+      ],
+      child: const MaterialApp(home: HomeScreen()),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+
+  return db;
+}
+
 class _FakeDio extends DioForNative {
-  _FakeDio() : super(BaseOptions(baseUrl: 'http://localhost:9876'));
+  _FakeDio(this.devices) : super(BaseOptions(baseUrl: 'http://localhost:9876'));
+
+  final Map<String, String> devices;
 
   @override
   Future<Response<T>> get<T>(
@@ -143,13 +249,14 @@ class _FakeDio extends DioForNative {
       return _json<T>(path, {
         'ok': true,
         'data': [
-          {
-            'serial': 'device-a',
-            'state': 'device',
-            'model': 'Device A',
-            'brand': 'brand',
-            'sdk': '35',
-          }
+          for (final device in devices.entries)
+            {
+              'serial': device.key,
+              'state': 'device',
+              'model': device.value,
+              'brand': 'brand',
+              'sdk': '35',
+            },
         ],
       });
     }

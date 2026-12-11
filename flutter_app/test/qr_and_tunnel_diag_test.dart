@@ -1,10 +1,21 @@
+import 'dart:collection';
 import 'dart:typed_data';
 
+import 'package:adb_tool/db/database.dart';
+import 'package:adb_tool/i18n.dart';
+import 'package:adb_tool/models/proxy_passthrough.dart';
 import 'package:adb_tool/models/proxy_session.dart';
+import 'package:adb_tool/providers/device_provider.dart';
+import 'package:adb_tool/screens/network_proxy_screen.dart';
+import 'package:adb_tool/services/api_client.dart';
 import 'package:adb_tool/utils/proxy_session_filter.dart';
 import 'package:adb_tool/widgets/qr_code_view.dart';
+import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 ProxySession _makeSession({
   required String id,
@@ -262,4 +273,131 @@ void main() {
       },
     );
   });
+
+  testWidgets('retains live diagnostics across unrelated rebuilds',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final devices = DeviceProvider(db: db);
+    final api = _DiagnosticApi();
+    addTearDown(() async {
+      devices.dispose();
+      api.dio.close(force: true);
+      await db.close();
+    });
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider<ApiClient>.value(value: api),
+        ChangeNotifierProvider<DeviceProvider>.value(value: devices),
+      ],
+      child: const MaterialApp(home: Scaffold(body: NetworkProxyScreen())),
+    ));
+    await tester.pumpAndSettle();
+
+    final banner = find.byKey(const ValueKey('network_proxy_tunnel_diag_banner'));
+    expect(banner, findsOneWidget);
+    final readsAfterLoad = api.rules.reads;
+    expect(readsAfterLoad, greaterThan(0));
+    await tester.enterText(
+      find.byWidgetPredicate((widget) =>
+          widget is TextField &&
+          widget.decoration?.hintText == tr('networkProxy.filterHint')),
+      'bank.example',
+    );
+    await tester.pumpAndSettle();
+    expect(banner, findsOneWidget);
+    expect(api.rules.reads, readsAfterLoad);
+
+    final clientFilter = find.byKey(const ValueKey('proxy_client_filter_btn'));
+    await tester.tap(clientFilter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('networkProxy.clientLocal')).last);
+    await tester.pumpAndSettle();
+    expect(banner, findsNothing);
+
+    await tester.tap(clientFilter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('networkProxy.clientAll')).last);
+    await tester.pumpAndSettle();
+    expect(banner, findsOneWidget);
+
+    await tester.tap(find.byKey(
+      const ValueKey('network_proxy_tunnel_diag_passthrough_btn'),
+    ));
+    await tester.pumpAndSettle();
+    expect(api.addedHost, 'bank.example');
+    expect(banner, findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+}
+
+class _DiagnosticApi extends ApiClient {
+  _DiagnosticApi() : super('http://127.0.0.1:9876') {
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+      handler.resolve(Response(requestOptions: request, statusCode: 404));
+    }));
+  }
+
+  final rules = _ObservedRules();
+  String? addedHost;
+
+  @override
+  Future<ProxyPassthroughSettings> getPassthroughSettings() async =>
+      ProxyPassthroughSettings(hosts: rules);
+
+  @override
+  Future<ProxyPassthroughSettings> addPassthroughHost(String host) async {
+    addedHost = host;
+    return ProxyPassthroughSettings(hosts: [...rules, host]);
+  }
+
+  @override
+  Future<List<ProxySession>> getProxySessions({
+    String? filter,
+    int limit = 200,
+  }) async =>
+      [
+        for (var i = 0; i < 3; i++)
+          _makeSession(
+            id: 'phone-$i',
+            method: 'CONNECT',
+            scheme: 'tunnel',
+            host: 'bank.example',
+          ),
+        _makeSession(
+          id: 'desktop',
+          method: 'GET',
+          scheme: 'https',
+          host: 'desktop.example',
+          clientId: 'local',
+        ),
+      ];
+}
+
+class _ObservedRules extends ListBase<String> {
+  int reads = 0;
+
+  @override
+  int get length => 1;
+
+  @override
+  set length(int value) => throw UnsupportedError('Read-only rules');
+
+  @override
+  String operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    reads++;
+    return '*.unused.example';
+  }
+
+  @override
+  void operator []=(int index, String value) =>
+      throw UnsupportedError('Read-only rules');
 }

@@ -633,17 +633,42 @@ bool _isHigherPriorityDiag(
   return candIsMobile && !currIsMobile;
 }
 
-bool hostMatchesPassthroughPattern(String host, String pattern) {
-  final normHost = host.trim().toLowerCase();
-  final normPat = pattern.trim().toLowerCase();
-  if (normHost.isEmpty || normPat.isEmpty) return false;
-  if (normPat == '*') return true;
-  if (normPat.startsWith('*.')) {
-    final suffix = normPat.substring(2);
-    return suffix.isNotEmpty &&
-        (normHost == suffix || normHost.endsWith('.$suffix'));
+/// Matches exact hosts, wildcard suffixes and the global wildcard.
+class PassthroughHostMatcher {
+  PassthroughHostMatcher(Iterable<String> rules) {
+    for (final rule in rules) {
+      final pattern = rule.trim().toLowerCase();
+      if (pattern == '*') {
+        _matchAll = true;
+        break;
+      }
+      if (pattern.startsWith('*.')) {
+        if (pattern.length > 2) _wildcardSuffixes.add(pattern.substring(2));
+      } else if (pattern.isNotEmpty) {
+        _exactHosts.add(pattern);
+      }
+    }
   }
-  return normHost == normPat;
+
+  final Set<String> _exactHosts = {};
+  final Set<String> _wildcardSuffixes = {};
+  bool _matchAll = false;
+
+  bool matches(String host) {
+    final normalized = host.trim().toLowerCase();
+    if (normalized.isEmpty) return false;
+    if (_matchAll || _exactHosts.contains(normalized)) return true;
+    if (_wildcardSuffixes.isEmpty) return false;
+    if (_wildcardSuffixes.contains(normalized)) return true;
+    for (var dot = normalized.indexOf('.');
+        dot != -1;
+        dot = normalized.indexOf('.', dot + 1)) {
+      if (_wildcardSuffixes.contains(normalized.substring(dot + 1))) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 /// Inspects captured [sessions] per client/device origin to detect two common
@@ -665,7 +690,7 @@ TunnelDiagnosticReport analyzeTunnelOnlySessions(
 }) {
   if (sessions.isEmpty) return const TunnelDiagnosticReport();
 
-  final passthroughList = passthroughHosts.toList();
+  final passthrough = PassthroughHostMatcher(passthroughHosts);
   final normalizedClientFilter = clientFilter.trim();
   final byClient = <String, _TunnelClientStats>{};
 
@@ -679,9 +704,7 @@ TunnelDiagnosticReport analyzeTunnelOnlySessions(
     final host = extractSessionHost(s);
     if (host == 'mitm.it' || host == 'adb.tool') continue;
 
-    final matchesRule =
-        passthroughList.any((p) => hostMatchesPassthroughPattern(host, p));
-    if (matchesRule != decryptSelected) continue;
+    if (passthrough.matches(host) != decryptSelected) continue;
 
     final stats = byClient.putIfAbsent(cid, _TunnelClientStats.new);
     final isTunnel = s.method.toUpperCase() == 'CONNECT' ||

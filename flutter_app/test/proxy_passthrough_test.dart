@@ -4,6 +4,20 @@ import 'package:adb_tool/utils/proxy_session_filter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('matches exact hosts, wildcard roots and subdomains', () {
+    final matcher = PassthroughHostMatcher(
+      [' API.Example.com ', '*.Example.org', '', '*.'],
+    );
+    for (final host in ['api.example.com', 'example.org', 'a.b.example.org']) {
+      expect(matcher.matches(host), isTrue);
+    }
+    for (final host in ['example.com', 'other-example.org', 'example.org.io']) {
+      expect(matcher.matches(host), isFalse);
+    }
+    expect(PassthroughHostMatcher([' * ']).matches('example.net'), isTrue);
+    expect(PassthroughHostMatcher(['*']).matches(''), isFalse);
+  });
+
   test('imports a JSON rule list or an object with a hosts list', () {
     const expected = ['api.example.com', '*.test.example.com'];
     expect(

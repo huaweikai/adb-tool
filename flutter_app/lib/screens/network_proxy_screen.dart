@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -47,6 +47,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   bool _restartTipDismissed = false;
   bool _tunnelDiagDismissed = false;
   final Set<String> _dismissedPinningHosts = {};
+  TunnelDiagnosticReport? _cachedTunnelDiagnostic;
   ProxyStatus? _status;
   final TextEditingController _portCtrl = TextEditingController(text: '8899');
   final TextEditingController _searchCtrl = TextEditingController();
@@ -102,6 +103,42 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
 
   int _inspectorTab = 0; // 0: Response, 1: Request, 2: Overview
 
+  TunnelDiagnosticReport get _tunnelDiagnostic =>
+      _cachedTunnelDiagnostic ??= analyzeTunnelOnlySessions(
+        _sessions,
+        passthroughHosts: _passthroughHosts,
+        decryptSelected: _passthrough.decryptSelected,
+        dismissedPinningHosts: _dismissedPinningHosts,
+        clientFilter: _clientFilter,
+      );
+
+  void _changeClientFilter(String clientId) {
+    if (_clientFilter == clientId) return;
+    _clientFilter = clientId;
+    _cachedTunnelDiagnostic = null;
+  }
+
+  void _applyPassthroughSettings(ProxyPassthroughSettings settings) {
+    if (_passthrough.decryptSelected != settings.decryptSelected ||
+        !listEquals(_passthroughHosts, settings.hosts)) {
+      _cachedTunnelDiagnostic = null;
+    }
+    _passthrough = settings;
+  }
+
+  void _upsertSession(ProxySession session) {
+    final index = _sessions.indexWhere((entry) => entry.id == session.id);
+    if (index >= 0) {
+      _sessions[index] = session;
+    } else {
+      _sessions.insert(0, session);
+      if (_sessions.length > 500) {
+        _sessions.removeLast();
+      }
+    }
+    _cachedTunnelDiagnostic = null;
+  }
+
   bool _isScreenActive({bool listen = false}) {
     if (!mounted || _deactivated) return false;
     try {
@@ -118,7 +155,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     _pollTimer?.cancel();
     if (_deactivated) return;
     // Poll status and sessions every 3 seconds as fallback — skip completely
-    // while hidden inside HomeScreen's IndexedStack to avoid background HTTP
+    // while the page is hidden to avoid background HTTP
     // traffic and full-screen rebuilds.
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!mounted || _deactivated || !_isScreenActive()) return;
@@ -228,20 +265,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           try {
             final json = jsonDecode(data as String) as Map<String, dynamic>;
             final session = ProxySession.fromJson(json);
-            final idx = _sessions.indexWhere((s) => s.id == session.id);
-            if (idx >= 0) {
-              _sessions[idx] = session;
-            } else {
-              _sessions.insert(0, session);
-              if (_sessions.length > 500) {
-                _sessions.removeLast();
-              }
-            }
+            _upsertSession(session);
             if (_selectedSession?.id == session.id) {
               _selectedSession = session;
             }
-            // If hidden in IndexedStack, keep sessions in memory without
-            // rebuilding the 2,300-line widget tree until the tab is visible.
+            // Retain sessions while the page is hidden. On return, paint
+            // them and recompute the diagnostic together.
             if (!_isScreenActive()) {
               _wsDirty = true;
               return;
@@ -963,7 +992,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   Future<void> _loadPassthroughSettings() async {
     try {
       final settings = await _api.getPassthroughSettings();
-      if (mounted) setState(() => _passthrough = settings);
+      if (mounted) setState(() => _applyPassthroughSettings(settings));
     } catch (_) {}
   }
 
@@ -976,7 +1005,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           ? await _api.removePassthroughHost(normalized)
           : await _api.addPassthroughHost(normalized);
       if (!mounted) return;
-      setState(() => _passthrough = updated);
+      setState(() => _applyPassthroughSettings(updated));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1030,7 +1059,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
             try {
               final updated = await operation();
               if (mounted && updated != null) {
-                setState(() => _passthrough = updated);
+                setState(() => _applyPassthroughSettings(updated));
               }
             } on FormatException {
               errorMsg = tr('networkProxy.passthroughImportInvalid');
@@ -1300,6 +1329,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
       if (mounted) {
         setState(() {
           _sessions = sessions;
+          _cachedTunnelDiagnostic = null;
           if (_selectedSession != null) {
             final found = _sessions.where((s) => s.id == _selectedSession!.id);
             if (found.isNotEmpty) {
@@ -1545,8 +1575,9 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         if (_sessions.length > 1000) {
           _sessions = _sessions.sublist(0, 1000);
         }
+        _cachedTunnelDiagnostic = null;
         if (imported.isNotEmpty) {
-          _clientFilter = '';
+          _changeClientFilter('');
           _selectedSession = imported.first;
         }
       });
@@ -1572,12 +1603,14 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   Future<void> _clearSessions() async {
     try {
       await _api.clearProxySessions();
+      if (!mounted) return;
       setState(() {
         _hasImportedSessions = false;
-        _clientFilter = '';
+        _changeClientFilter('');
         _tunnelDiagDismissed = false;
         _dismissedPinningHosts.clear();
-        _sessions.clear();
+        _sessions = [];
+        _cachedTunnelDiagnostic = null;
         _selectedSession = null;
       });
     } catch (_) {}
@@ -2988,15 +3021,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
   void _acceptReplayedSession(ProxySession result) {
     if (!mounted) return;
     setState(() {
-      final idx = _sessions.indexWhere((s) => s.id == result.id);
-      if (idx >= 0) {
-        _sessions[idx] = result;
-      } else {
-        _sessions.insert(0, result);
-        if (_sessions.length > 500) {
-          _sessions.removeLast();
-        }
-      }
+      _upsertSession(result);
       _selectedSession = result;
       _inspectorTab = 0;
     });
@@ -3136,9 +3161,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           ),
         if (host.isNotEmpty &&
             (_passthroughHosts.contains(host) ||
-                !_passthroughHosts.any(
-                  (pattern) => hostMatchesPassthroughPattern(host, pattern),
-                )))
+                !PassthroughHostMatcher(_passthroughHosts).matches(host)))
           PopupMenuItem(
             value: 'toggle_passthrough',
             child: Row(
@@ -3259,10 +3282,10 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
     if (selected == null || !mounted) return;
     switch (selected) {
       case 'filter_client':
-        setState(() => _clientFilter = clientId);
+        setState(() => _changeClientFilter(clientId));
         break;
       case 'clear_client':
-        setState(() => _clientFilter = '');
+        setState(() => _changeClientFilter(''));
         break;
       case 'focus':
         setState(() {
@@ -4653,7 +4676,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                   key: const ValueKey('proxy_client_filter_btn'),
                   tooltip: tr('networkProxy.clientAll'),
                   initialValue: _clientFilter,
-                  onSelected: (val) => setState(() => _clientFilter = val),
+                  onSelected: (val) => setState(() => _changeClientFilter(val)),
                   itemBuilder: (_) => [
                     PopupMenuItem<String>(
                       value: '',
@@ -5356,14 +5379,12 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
           // Automatic HTTPS Tunnel / CA / SSL Pinning Diagnostic Banner
           Builder(
             builder: (_) {
-              final diag = analyzeTunnelOnlySessions(
-                _sessions,
-                passthroughHosts: _passthroughHosts,
-                decryptSelected: _passthrough.decryptSelected,
-                dismissedPinningHosts: _dismissedPinningHosts,
-                clientFilter: _clientFilter,
-              );
-              if (!diag.shouldWarn) return const SizedBox.shrink();
+              final diag = _isScreenActive()
+                  ? _tunnelDiagnostic
+                  : _cachedTunnelDiagnostic;
+              if (diag == null || !diag.shouldWarn) {
+                return const SizedBox.shrink();
+              }
               if (diag.kind == TunnelDiagnosticKind.caUntrusted &&
                   _tunnelDiagDismissed) {
                 return const SizedBox.shrink();
@@ -5466,6 +5487,7 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
                             _tunnelDiagDismissed = true;
                           } else if (diag.topHost.isNotEmpty) {
                             _dismissedPinningHosts.add(diag.topHost);
+                            _cachedTunnelDiagnostic = null;
                           }
                         });
                       },
