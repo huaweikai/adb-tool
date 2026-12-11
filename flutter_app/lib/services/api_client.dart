@@ -83,6 +83,7 @@ export 'api/network_proxy_api.dart'
         ProxyStatus,
         ProxyCaInfo,
         SystemProxyStatus,
+        AdbProxyPermissionException,
         AdbCaStatus,
         AdbCaPushResult;
 export 'api/android_crash_api.dart' show AndroidCrashApi;

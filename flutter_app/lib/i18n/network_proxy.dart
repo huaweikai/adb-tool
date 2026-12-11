@@ -81,6 +81,8 @@ const _locNetworkProxyZh = <String, String>{
   'networkProxy.deviceProxyEnableAll': '全部开启',
   'networkProxy.deviceProxyClearAll': '全部关闭',
   'networkProxy.deviceProxyStartFirstTooltip': '请先启动抓包服务',
+  'networkProxy.deviceProxySecureSettingsDenied':
+      '设备拒绝修改系统代理。请在手机「开发者选项」中开启「USB 调试（安全设置）」后重试。',
   'networkProxy.noAndroidDevices': '当前无在线 Android 设备',
   'networkProxy.noAndroidDevicesHint': '请通过 USB 或无线 ADB 连接 Android 设备（iOS 设备请在系统 Wi-Fi 设置中手动配置代理）',
   'networkProxy.noLanIp': '未检测到本机局域网 IP',
@@ -501,6 +503,8 @@ const _locNetworkProxyEn = <String, String>{
   'networkProxy.deviceProxyEnableAll': 'Enable All',
   'networkProxy.deviceProxyClearAll': 'Clear All',
   'networkProxy.deviceProxyStartFirstTooltip': 'Start capture service first',
+  'networkProxy.deviceProxySecureSettingsDenied':
+      'The device denied the proxy change. Enable USB debugging (Security settings) under Developer options on the device, then retry.',
   'networkProxy.noAndroidDevices': 'No online Android devices',
   'networkProxy.noAndroidDevicesHint': 'Connect an Android device via USB or wireless ADB (for iOS, configure proxy manually in Wi-Fi Settings)',
   'networkProxy.noLanIp': 'No local LAN IP detected',

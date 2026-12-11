@@ -6,6 +6,10 @@ import 'package:adb_tool/models/proxy_upstream.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:dio/dio.dart';
 
+class AdbProxyPermissionException implements Exception {
+  const AdbProxyPermissionException();
+}
+
 class ProxyCaInfo {
   final String id;
   final String name;
@@ -438,7 +442,7 @@ mixin NetworkProxyApi on ApiBase {
           'deviceName': deviceName,
       },
     );
-    throwIfNotOk(response);
+    _throwIfAdbProxyFailed(response);
     return isOk(response);
   }
 
@@ -447,8 +451,19 @@ mixin NetworkProxyApi on ApiBase {
       '/api/proxy/adb/clear',
       data: {'serial': serial},
     );
-    throwIfNotOk(response);
+    _throwIfAdbProxyFailed(response);
     return isOk(response);
+  }
+
+  void _throwIfAdbProxyFailed(Response response) {
+    if (isOk(response)) return;
+    final message = errorMessage(response);
+    if (asMap(responseData(response))['code'] ==
+            'adb_proxy_secure_settings_denied' ||
+        message.contains('android.permission.WRITE_SECURE_SETTINGS')) {
+      throw const AdbProxyPermissionException();
+    }
+    throw Exception(message);
   }
 
   Future<String> getAdbProxyStatus(String serial) async {

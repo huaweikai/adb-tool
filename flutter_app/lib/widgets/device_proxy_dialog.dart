@@ -28,6 +28,13 @@ class AndroidProxyTarget {
   });
 }
 
+String _deviceProxyErrorMessage(Object error) {
+  if (error is AdbProxyPermissionException) {
+    return tr('networkProxy.deviceProxySecureSettingsDenied');
+  }
+  return error.toString();
+}
+
 bool isAdbProxyActive(String? proxyValue) {
   final v = proxyValue?.trim() ?? '';
   return v.isNotEmpty && v != ':0' && v != 'null';
@@ -283,6 +290,8 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
           deviceName: target.displayName,
         );
         return '127.0.0.1:$port';
+      } on AdbProxyPermissionException {
+        rethrow;
       } catch (_) {
         if (selectedIp.isEmpty) rethrow;
         await _api.setAdbProxy(target.stableSerial, selectedIp, port);
@@ -320,7 +329,7 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMsg = '${target.displayName}: $e';
+        _errorMsg = '${target.displayName}: ${_deviceProxyErrorMessage(e)}';
       });
     } finally {
       if (mounted) {
@@ -350,7 +359,7 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMsg = '${target.displayName}: $e';
+        _errorMsg = '${target.displayName}: ${_deviceProxyErrorMessage(e)}';
       });
     } finally {
       if (mounted) {
@@ -396,7 +405,7 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
             _proxies[target.stableSerial] = verified;
           }
         } catch (e) {
-          errors.add('${target.displayName}: $e');
+          errors.add('${target.displayName}: ${_deviceProxyErrorMessage(e)}');
         } finally {
           if (mounted) {
             setState(() => _busySerials.remove(target.stableSerial));
@@ -444,7 +453,7 @@ class _DeviceProxyDialogState extends State<DeviceProxyDialog> {
             _proxies[target.stableSerial] = verified;
           }
         } catch (e) {
-          errors.add('${target.displayName}: $e');
+          errors.add('${target.displayName}: ${_deviceProxyErrorMessage(e)}');
         } finally {
           if (mounted) {
             setState(() => _busySerials.remove(target.stableSerial));

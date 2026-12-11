@@ -735,6 +735,16 @@ func (s *Server) handleProxyWs(w http.ResponseWriter, r *http.Request) {
 
 // Android ADB Proxy helper handlers
 
+func writeAdbProxyPermissionError(w http.ResponseWriter, output string) bool {
+	if !strings.Contains(output, "android.permission.WRITE_SECURE_SETTINGS") {
+		return false
+	}
+	writeAPIErrorData(w, http.StatusForbidden, "Android denied permission to change the device proxy", map[string]string{
+		"code": "adb_proxy_secure_settings_denied",
+	})
+	return true
+}
+
 func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeAPIError(w, http.StatusMethodNotAllowed, "POST required")
@@ -786,6 +796,9 @@ func (s *Server) handleProxyAdbSet(w http.ResponseWriter, r *http.Request) {
 
 	proxyAddr := fmt.Sprintf("%s:%d", req.Host, req.Port)
 	out, err := s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "put", "global", "http_proxy", proxyAddr)
+	if writeAdbProxyPermissionError(w, out) {
+		return
+	}
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, fmt.Sprintf("set proxy error: %v (out: %s)", err, out))
 		return
@@ -814,7 +827,10 @@ func (s *Server) handleProxyAdbClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "put", "global", "http_proxy", ":0")
+	out, _ := s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "put", "global", "http_proxy", ":0")
+	if writeAdbProxyPermissionError(w, out) {
+		return
+	}
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "http_proxy")
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "global_http_proxy_host")
 	_, _ = s.adb.runRawContext(r.Context(), "-s", req.Serial, "shell", "settings", "delete", "global", "global_http_proxy_port")

@@ -1456,17 +1456,34 @@ class _NetworkProxyScreenState extends State<NetworkProxyScreen> {
         int clearedCount = 0;
         if (shouldClearDevices && activeTargetsToClear.isNotEmpty) {
           final updated = Map<String, String>.from(_deviceProxies);
+          final permissionFailures = <String>[];
           await Future.wait(
             activeTargetsToClear.map((target) async {
               try {
                 await _api.clearAdbProxy(target.preferredAdbSerial);
                 updated[target.stableSerial] = '';
                 clearedCount++;
+              } on AdbProxyPermissionException {
+                permissionFailures.add(target.displayName);
               } catch (_) {}
             }),
           );
           if (mounted) {
             setState(() => _deviceProxies = updated);
+          }
+          if (permissionFailures.isNotEmpty) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    '${permissionFailures.join(', ')}\n'
+                    '${tr('networkProxy.deviceProxySecureSettingsDenied')}',
+                  ),
+                  backgroundColor: AppSemanticColors.of(context).danger,
+                ),
+              );
+            }
+            return;
           }
         }
 

@@ -8,6 +8,7 @@ import 'package:adb_tool/providers/locale_provider.dart';
 import 'package:adb_tool/screens/network_proxy_screen.dart';
 import 'package:adb_tool/services/api_client.dart';
 import 'package:adb_tool/widgets/device_proxy_dialog.dart';
+import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,8 @@ class _FakeProxyApiClient extends ApiClient {
   final List<_SetProxyCall> setCalls = [];
   final List<String> clearCalls = [];
   final List<String> restartCalls = [];
+  final Set<String> deniedProxyWrites = {};
+  int stopCalls = 0;
   String restartPackageResult = 'com.shop.demo';
   ProxyServerStatus status;
 
@@ -59,6 +62,12 @@ class _FakeProxyApiClient extends ApiClient {
 
   @override
   Future<ProxyServerStatus> getProxyStatus() async => status;
+
+  @override
+  Future<bool> stopProxy() async {
+    stopCalls++;
+    return true;
+  }
 
   @override
   Future<List<MockRule>> getMockRules() async => const [];
@@ -120,6 +129,9 @@ class _FakeProxyApiClient extends ApiClient {
         useReverse: useReverse,
       ),
     );
+    if (deniedProxyWrites.contains(serial)) {
+      throw const AdbProxyPermissionException();
+    }
     proxyBySerial[serial] = '$host:$port';
     return true;
   }
@@ -127,6 +139,9 @@ class _FakeProxyApiClient extends ApiClient {
   @override
   Future<bool> clearAdbProxy(String serial) async {
     clearCalls.add(serial);
+    if (deniedProxyWrites.contains(serial)) {
+      throw const AdbProxyPermissionException();
+    }
     proxyBySerial[serial] = '';
     return true;
   }
@@ -155,6 +170,50 @@ void main() {
   });
 
   group('Helper functions', () {
+    test('ADB proxy API recognizes structured and legacy permission failures',
+        () async {
+      final api = ApiClient('http://127.0.0.1:9876');
+      addTearDown(() => api.dio.close(force: true));
+      api.dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+        if (request.data['serial'] == 'offline') {
+          handler.resolve(Response(
+            requestOptions: request,
+            statusCode: 500,
+            data: {'ok': false, 'data': null, 'error': 'adb: device offline'},
+          ));
+          return;
+        }
+        final setting = request.path.endsWith('/set');
+        handler.resolve(Response(
+          requestOptions: request,
+          statusCode: setting ? 500 : 403,
+          data: {
+            'ok': false,
+            'data': setting
+                ? null
+                : const <String, dynamic>{
+                    'code': 'adb_proxy_secure_settings_denied',
+                  },
+            'error': setting
+                ? 'Permission denial: requires android.permission.WRITE_SECURE_SETTINGS'
+                : 'Android denied permission to change the device proxy',
+          },
+        ));
+      }));
+      await expectLater(
+        api.setAdbProxy('device', '192.168.1.10', 8899),
+        throwsA(isA<AdbProxyPermissionException>()),
+      );
+      await expectLater(api.clearAdbProxy('device'),
+          throwsA(isA<AdbProxyPermissionException>()));
+      await expectLater(
+        api.setAdbProxy('offline', '192.168.1.10', 8899),
+        throwsA(isA<Exception>()
+            .having((error) => error.toString(), 'message',
+                'Exception: adb: device offline')),
+      );
+    });
+
     test('isAdbProxyActive filters empty, :0, and null', () {
       expect(isAdbProxyActive(null), isFalse);
       expect(isAdbProxyActive(''), isFalse);
@@ -349,7 +408,19 @@ void main() {
       expect(api.clearCalls, containsAll(['USB_PIXEL', 'WIFI_S24']));
       expect(find.text('0/2 active'), findsOneWidget);
 
+      api.setCalls.clear();
+      api.deniedProxyWrites.add('USB_PIXEL');
+      await tester.tap(find.byKey(const ValueKey('device_proxy_switch_USB_PIXEL')));
+      await tester.pumpAndSettle();
+      final permissionHint = find.textContaining(
+        'USB debugging (Security settings)',
+      );
+      expect(permissionHint, findsOneWidget);
+      expect(api.setCalls.map((call) => call.useReverse), [true]);
+      expect(find.text('0/2 active'), findsOneWidget);
+
       // Bulk Enable All -> USB uses reverse, Wi-Fi uses LAN IP
+      api.deniedProxyWrites.clear();
       api.setCalls.clear();
       await tester.tap(find.text('Enable All'));
       await tester.pumpAndSettle();
@@ -360,6 +431,12 @@ void main() {
       expect(wifiCall.host, '192.168.1.10');
       expect(wifiCall.useReverse, isFalse);
       expect(find.text('2/2 active'), findsOneWidget);
+
+      api.deniedProxyWrites.add('USB_PIXEL');
+      await tester.tap(find.text('Clear All'));
+      await tester.pumpAndSettle();
+      expect(permissionHint, findsOneWidget);
+      expect(find.text('1/2 active'), findsOneWidget);
     });
 
     testWidgets(
@@ -535,24 +612,12 @@ void main() {
       final provider = await _createProviderWithDevices(db, devices);
       addTearDown(provider.dispose);
 
-      // Keep server stopped initially to avoid WebSocket connection in test,
-      // or use running: false and test opening/clearing, then test running: true?
-      // Note: NetworkProxyScreen only connects WS when status.running == true,
-      // and catches WS errors cleanly, but we'll set running: false for zero WS noise
-      // on initial check, then verify toolbar with 1 active -> clear -> 0 active.
       final api = _FakeProxyApiClient(
         fakeDevices: devices,
         initialProxies: {
           'USB_1': '127.0.0.1:8899',
           'USB_2': '',
         },
-        status: const ProxyServerStatus(
-          running: false,
-          port: 8899,
-          lanIps: ['192.168.1.10'],
-          sessionCount: 0,
-          ruleCount: 0,
-        ),
       );
 
       await tester.binding.setSurfaceSize(const Size(1280, 800));
@@ -577,6 +642,19 @@ void main() {
 
       // Toolbar clearly shows which single device has proxy active
       expect(find.text('Device Proxy: Pixel 8'), findsOneWidget);
+
+      api.deniedProxyWrites.add('USB_1');
+      final stopButton = find.text(tr('networkProxy.stop'));
+      await tester.tap(stopButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(tr('networkProxy.stopAndClearProxies')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('USB debugging (Security settings)'),
+          findsOneWidget);
+      expect(api.stopCalls, 0);
+      expect(stopButton, findsOneWidget);
+      expect(find.text('Device Proxy: Pixel 8'), findsOneWidget);
+      api.deniedProxyWrites.clear();
 
       // Click toolbar button -> opens DeviceProxyDialog
       await tester.tap(

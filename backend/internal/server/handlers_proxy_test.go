@@ -41,6 +41,28 @@ func newTestProxyServer(t *testing.T) *Server {
 	}
 }
 
+func TestAdbProxyPermissionError(t *testing.T) {
+	denied := httptest.NewRecorder()
+	output := "java.lang.SecurityException: Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS"
+	if !writeAdbProxyPermissionError(denied, output) || denied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for Android settings denial, got %d: %s", denied.Code, denied.Body.String())
+	}
+	var response struct {
+		OK   bool              `json:"ok"`
+		Data map[string]string `json:"data"`
+	}
+	if err := json.Unmarshal(denied.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.OK || response.Data["code"] != "adb_proxy_secure_settings_denied" {
+		t.Fatalf("unexpected error response: %s", denied.Body.String())
+	}
+	unrelated := httptest.NewRecorder()
+	if writeAdbProxyPermissionError(unrelated, "adb: device offline") || unrelated.Body.Len() != 0 {
+		t.Fatal("device offline should be handled as an ordinary ADB error")
+	}
+}
+
 func TestProxyHandlersStatusAndLifecycle(t *testing.T) {
 	s := newTestProxyServer(t)
 
