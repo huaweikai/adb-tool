@@ -183,6 +183,15 @@ jobs:
           check-latest: true
           cache-dependency-path: backend/go.sum
 
+      # flutter-action runs its ZIP extraction in Bash on Windows.
+      - name: Ensure unzip is available
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip --yes --no-progress
+          fi
+          command -v unzip
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.44.4
